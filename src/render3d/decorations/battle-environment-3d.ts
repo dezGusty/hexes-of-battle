@@ -87,36 +87,36 @@ export function getSkyboxThemeColors(locationType: BattleLocationType): SkyboxTh
   switch (locationType) {
     case BattleLocationType.FOREST:
       return {
-        zenithHex: 0x2a5478,
-        midSkyHex: 0x628ea6,
-        horizonHex: 0xa4c0ac,
-        groundHex: 0x26442b,
-        fogHex: 0x7e9e8a,
-        fogDensity: 0.0062,
-        cloudHex: 0xe6f0ea,
-        silhouetteHex: 0x2b4830,
+        zenithHex: 0x3b729c,
+        midSkyHex: 0x7aaec6,
+        horizonHex: 0xc2d8c6,
+        groundHex: 0x5c8f52,
+        fogHex: 0x9ab8a4,
+        fogDensity: 0.0052,
+        cloudHex: 0xf0f6f2,
+        silhouetteHex: 0x457044,
       };
     case BattleLocationType.HIGHLANDS:
       return {
-        zenithHex: 0x355c8a,
-        midSkyHex: 0x7a9ec2,
-        horizonHex: 0xd0d8e0,
-        groundHex: 0x4a453c,
-        fogHex: 0xa8b4c4,
-        fogDensity: 0.0058,
-        cloudHex: 0xf7f5ef,
-        silhouetteHex: 0x4d5664,
+        zenithHex: 0x4474a8,
+        midSkyHex: 0x8cb4d6,
+        horizonHex: 0xdfe4e8,
+        groundHex: 0x9d9b74,
+        fogHex: 0xbac4ce,
+        fogDensity: 0.0052,
+        cloudHex: 0xfbf8f0,
+        silhouetteHex: 0x727c84,
       };
     case BattleLocationType.SWAMP:
       return {
-        zenithHex: 0x2b3e42,
-        midSkyHex: 0x4c6662,
-        horizonHex: 0x7b8f82,
-        groundHex: 0x242e24,
-        fogHex: 0x5c6e64,
-        fogDensity: 0.0075,
-        cloudHex: 0xb8c4bc,
-        silhouetteHex: 0x26352c,
+        zenithHex: 0x3f646c,
+        midSkyHex: 0x6e928e,
+        horizonHex: 0xa4bcb0,
+        groundHex: 0x5d826a,
+        fogHex: 0x849e92,
+        fogDensity: 0.0065,
+        cloudHex: 0xd4e0d8,
+        silhouetteHex: 0x486454,
       };
     case BattleLocationType.ASTRAL:
       return {
@@ -132,14 +132,14 @@ export function getSkyboxThemeColors(locationType: BattleLocationType): SkyboxTh
     case BattleLocationType.FARM:
     default:
       return {
-        zenithHex: 0x3a6fa8,
-        midSkyHex: 0x7da7cc,
-        horizonHex: 0xdfd2b0,
-        groundHex: 0x4b6e36,
-        fogHex: 0xc9b38c,
-        fogDensity: 0.0055,
-        cloudHex: 0xfff8ea,
-        silhouetteHex: 0x5b7644,
+        zenithHex: 0x4682be,
+        midSkyHex: 0x8bb8dc,
+        horizonHex: 0xeee4c6,
+        groundHex: 0x76aa56,
+        fogHex: 0xd6c8a8,
+        fogDensity: 0.005,
+        cloudHex: 0xfffaf0,
+        silhouetteHex: 0x6b9452,
       };
   }
 }
@@ -280,6 +280,176 @@ export function createSkyboxTexture(locationType: BattleLocationType): THREE.Dat
   texture.needsUpdate = true;
 
   skyboxTextureCache.set(locationType, texture);
+  return texture;
+}
+
+let cachedOverviewDayStarryTexture: THREE.DataTexture | null = null;
+
+/**
+ * Generates a 512x256 equirectangular skybox texture for the global overview map:
+ * - Upper hemisphere (dirY >= 0): bright daytime sky with soft cumulus clouds and warm sun glow.
+ * - Lower hemisphere (dirY < 0): deep starry night sky / astral void with subtle nebula wisps and crisp stars.
+ */
+export function createOverviewDayStarrySkyboxTexture(): THREE.DataTexture {
+  if (cachedOverviewDayStarryTexture) {
+    return cachedOverviewDayStarryTexture;
+  }
+
+  const width = 512;
+  const height = 256;
+  const data = new Uint8Array(width * height * 4);
+
+  const zenithCol = new THREE.Color(0x4486cf);
+  const midSkyCol = new THREE.Color(0x7ab6e8);
+  const horizonDayCol = new THREE.Color(0xd2e6f7);
+  const cloudCol = new THREE.Color(0xf7fbff);
+  const sunCol = new THREE.Color(0xfff6d6);
+
+  const twilightCol = new THREE.Color(0x1a2644);
+  const deepNightCol = new THREE.Color(0x090d1c);
+  const nadirNightCol = new THREE.Color(0x03050c);
+  const nebulaBlueCol = new THREE.Color(0x1b2d59);
+  const nebulaVioletCol = new THREE.Color(0x2a1f4a);
+  const tempCol = new THREE.Color();
+
+  const sunDir = new THREE.Vector3(-14, 20, -14).normalize();
+
+  const pixelHash = (x: number, y: number, salt: number) => {
+    const n = Math.sin(x * 127.1 + y * 311.7 + salt * 74.7) * 43758.5453123;
+    return n - Math.floor(n);
+  };
+
+  for (let y = 0; y < height; y++) {
+    const v = y / (height - 1);
+    const phi = (1 - v) * Math.PI; // 0 at zenith (+Y), PI at nadir (-Y)
+    const cosPhi = Math.cos(phi);
+    const sinPhi = Math.sin(phi);
+
+    for (let x = 0; x < width; x++) {
+      const u = x / width;
+      const theta = u * Math.PI * 2;
+      const dirX = sinPhi * Math.cos(theta);
+      const dirY = cosPhi;
+      const dirZ = sinPhi * Math.sin(theta);
+
+      if (dirY >= 0) {
+        // Upper hemisphere: clear daytime sky
+        const elev = Math.pow(dirY, 0.65);
+        if (elev < 0.45) {
+          tempCol.lerpColors(horizonDayCol, midSkyCol, elev / 0.45);
+        } else {
+          tempCol.lerpColors(midSkyCol, zenithCol, (elev - 0.45) / 0.55);
+        }
+
+        // Soft daytime cumulus clouds
+        if (dirY > 0.05 && dirY < 0.88) {
+          const cloudU = (dirX / (dirY + 0.35)) * 1.8 + 3.7;
+          const cloudV = (dirZ / (dirY + 0.35)) * 1.8 + 1.9;
+          const n = fbm2D(cloudU, cloudV);
+          const cloudMask = Math.max(0, Math.min(1, (n - 0.48) * 3.2));
+          const horizonFade =
+            Math.min(1, (dirY - 0.05) * 5.0) * Math.min(1, (0.88 - dirY) * 4.0);
+          tempCol.lerp(cloudCol, cloudMask * horizonFade * 0.58);
+        }
+
+        // Sun disc & warm atmospheric scatter
+        const sunDot = Math.max(0, dirX * sunDir.x + dirY * sunDir.y + dirZ * sunDir.z);
+        if (sunDot > 0.7) {
+          const glow = Math.pow((sunDot - 0.7) / 0.3, 3.0) * 0.55;
+          const disc = sunDot > 0.992 ? 0.95 : 0;
+          tempCol.lerp(sunCol, Math.min(1, glow + disc));
+        }
+      } else {
+        // Lower hemisphere: starry night sky
+        const down = -dirY; // 0 at horizon -> 1 at nadir
+        if (down < 0.14) {
+          // Brief smooth twilight transition right below the horizon
+          const t = down / 0.14;
+          tempCol.lerpColors(horizonDayCol, twilightCol, Math.pow(t, 0.65));
+        } else if (down < 0.45) {
+          const t = (down - 0.14) / 0.31;
+          tempCol.lerpColors(twilightCol, deepNightCol, t);
+        } else {
+          const t = (down - 0.45) / 0.55;
+          tempCol.lerpColors(deepNightCol, nadirNightCol, t);
+        }
+
+        // Subtle astral nebula / Milky Way wisps
+        const nebU = dirX * 2.6 + 5.1;
+        const nebV = dirZ * 2.6 - 2.3;
+        const neb1 = fbm2D(nebU, nebV);
+        const neb2 = fbm2D(nebU * 1.7 + 4.2, nebV * 1.7 - 1.9);
+        const starFadeIn = Math.min(1, Math.max(0, (down - 0.07) / 0.15));
+        if (neb1 > 0.52) {
+          tempCol.lerp(nebulaBlueCol, (neb1 - 0.52) * 0.65 * starFadeIn);
+        }
+        if (neb2 > 0.58) {
+          tempCol.lerp(nebulaVioletCol, (neb2 - 0.58) * 0.55 * starFadeIn);
+        }
+
+        // Crisp procedural starfield in the lower hemisphere
+        if (starFadeIn > 0.05) {
+          const r = pixelHash(x, y, 1.0);
+          if (r > 0.986) {
+            const bright = Math.pow((r - 0.986) / 0.014, 1.35) * starFadeIn;
+            const tint = pixelHash(x, y, 2.0);
+            let sr = 1.0;
+            let sg = 1.0;
+            let sb = 1.0;
+            if (tint < 0.32) {
+              // Cool blue-white star
+              sr = 0.78;
+              sg = 0.88;
+              sb = 1.0;
+            } else if (tint > 0.78) {
+              // Warm golden-white star
+              sr = 1.0;
+              sg = 0.91;
+              sb = 0.74;
+            }
+            const intensity = 0.45 + 0.55 * bright;
+            tempCol.r = Math.min(1, tempCol.r + sr * intensity);
+            tempCol.g = Math.min(1, tempCol.g + sg * intensity);
+            tempCol.b = Math.min(1, tempCol.b + sb * intensity);
+          } else {
+            // Subtle 1px halo around adjacent bright hero stars
+            for (const [ox, oy] of [
+              [-1, 0],
+              [1, 0],
+              [0, -1],
+              [0, 1],
+            ]) {
+              const nr = pixelHash((x + ox + width) % width, Math.max(0, Math.min(height - 1, y + oy)), 1.0);
+              if (nr > 0.9965) {
+                const halo = 0.24 * starFadeIn;
+                tempCol.r = Math.min(1, tempCol.r + halo * 0.85);
+                tempCol.g = Math.min(1, tempCol.g + halo * 0.9);
+                tempCol.b = Math.min(1, tempCol.b + halo);
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      const idx = (y * width + x) * 4;
+      data[idx + 0] = Math.round(Math.max(0, Math.min(1, tempCol.r)) * 255);
+      data[idx + 1] = Math.round(Math.max(0, Math.min(1, tempCol.g)) * 255);
+      data[idx + 2] = Math.round(Math.max(0, Math.min(1, tempCol.b)) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+
+  const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.userData = { isSharedAsset: true, isOverviewDayStarrySkybox: true };
+  texture.needsUpdate = true;
+
+  cachedOverviewDayStarryTexture = texture;
   return texture;
 }
 
@@ -619,39 +789,186 @@ export function buildWindmillMesh(scale: number = 1.0): THREE.Group {
   return group;
 }
 
+let cachedHaystackTextures: {
+  diffuseMap: THREE.DataTexture;
+  bumpMap: THREE.DataTexture;
+} | null = null;
+
 /**
- * Builds a golden haystack / hay bale cluster for farm outskirts.
+ * Generates a paired 256x256 diffuse straw texture (crop-field golden wheat desaturated by 10%)
+ * and matching grayscale bump map for tactile straw depth on haystacks.
+ */
+export function getHaystackTextures(): {
+  diffuseMap: THREE.DataTexture;
+  bumpMap: THREE.DataTexture;
+} {
+  if (cachedHaystackTextures) return cachedHaystackTextures;
+
+  const size = 256;
+  const diffuseData = new Uint8Array(size * size * 4);
+  const bumpData = new Uint8Array(size * size * 4);
+
+  const hash = (a: number, b: number) => {
+    const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453123;
+    return n - Math.floor(n);
+  };
+
+  // Crop-field golden wheat colors desaturated by 10% (saturation *= 0.90)
+  const desaturate10 = (r: number, g: number, b: number): [number, number, number] => {
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    return [
+      Math.round(r * 0.9 + lum * 0.1),
+      Math.round(g * 0.9 + lum * 0.1),
+      Math.round(b * 0.9 + lum * 0.1),
+    ];
+  };
+
+  const baseDark = desaturate10(172, 134, 66);
+  const strawPalette: Array<[number, number, number]> = [
+    desaturate10(245, 206, 114),
+    desaturate10(234, 191, 96),
+    desaturate10(220, 174, 84),
+    desaturate10(204, 158, 74),
+  ];
+
+  // Fill background crevices (recessed thatch between stalks)
+  for (let y = 0; y < size; y++) {
+    const v = y / (size - 1);
+    const baseShade = 0.78 + 0.22 * Math.min(1, v * 2.2);
+    for (let x = 0; x < size; x++) {
+      const n = (hash(x, y) - 0.5) * 14;
+      const idx = (y * size + x) * 4;
+      diffuseData[idx] = Math.max(0, Math.min(255, Math.round(baseDark[0] * baseShade + n)));
+      diffuseData[idx + 1] = Math.max(0, Math.min(255, Math.round(baseDark[1] * baseShade + n)));
+      diffuseData[idx + 2] = Math.max(0, Math.min(255, Math.round(baseDark[2] * baseShade + n)));
+      diffuseData[idx + 3] = 255;
+
+      const bVal = Math.max(0, Math.min(255, Math.round(58 + n * 1.4)));
+      bumpData[idx] = bVal;
+      bumpData[idx + 1] = bVal;
+      bumpData[idx + 2] = bVal;
+      bumpData[idx + 3] = 255;
+    }
+  }
+
+  // Paint overlapping layered straw stalks downward/diagonally for authentic haystack thatch & bump relief
+  const stalkCount = 720;
+  for (let s = 0; s < stalkCount; s++) {
+    const sx = hash(s, 1) * size;
+    const sy = hash(s, 2) * size;
+    const len = 18 + hash(s, 3) * 34;
+    // Mostly downward-draping straw with natural cross-hatch angles
+    const angle = Math.PI * 0.5 + (hash(s, 4) - 0.5) * 1.15;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    const halfWidth = 0.9 + hash(s, 5) * 1.1;
+    const col = strawPalette[Math.floor(hash(s, 6) * strawPalette.length)];
+    const stalkBright = 0.88 + hash(s, 7) * 0.22;
+    const ridgeHeight = 165 + hash(s, 8) * 85;
+
+    const steps = Math.ceil(len);
+    for (let step = 0; step <= steps; step++) {
+      const t = step / steps;
+      const px = sx + dx * step;
+      const py = sy + dy * step;
+      // Taper slightly at stalk tips
+      const tipTaper = 1.0 - Math.abs(t - 0.5) * 0.35;
+      const hw = Math.max(1, Math.ceil(halfWidth));
+
+      for (let ox = -hw; ox <= hw; ox++) {
+        for (let oy = -1; oy <= 1; oy++) {
+          const dist = Math.hypot(ox, oy);
+          if (dist > halfWidth + 0.35) continue;
+          const wx = ((Math.round(px + ox) % size) + size) % size;
+          const wy = ((Math.round(py + oy) % size) + size) % size;
+          const profile = Math.max(0, 1.0 - dist / (halfWidth + 0.5)) * tipTaper;
+          const verticalTint = 0.84 + 0.16 * (wy / (size - 1));
+          const shade = stalkBright * verticalTint * (0.82 + 0.18 * profile);
+
+          const idx = (wy * size + wx) * 4;
+          diffuseData[idx] = Math.max(0, Math.min(255, Math.round(col[0] * shade)));
+          diffuseData[idx + 1] = Math.max(0, Math.min(255, Math.round(col[1] * shade)));
+          diffuseData[idx + 2] = Math.max(0, Math.min(255, Math.round(col[2] * shade)));
+          diffuseData[idx + 3] = 255;
+
+          const bumpVal = Math.max(
+            bumpData[idx],
+            Math.min(255, Math.round(70 + (ridgeHeight - 70) * (0.45 + 0.55 * profile)))
+          );
+          bumpData[idx] = bumpVal;
+          bumpData[idx + 1] = bumpVal;
+          bumpData[idx + 2] = bumpVal;
+          bumpData[idx + 3] = 255;
+        }
+      }
+    }
+  }
+
+  const diffuseMap = new THREE.DataTexture(diffuseData, size, size, THREE.RGBAFormat);
+  diffuseMap.colorSpace = THREE.SRGBColorSpace;
+  diffuseMap.wrapS = THREE.RepeatWrapping;
+  diffuseMap.wrapT = THREE.RepeatWrapping;
+  diffuseMap.repeat.set(3, 2);
+  diffuseMap.magFilter = THREE.LinearFilter;
+  diffuseMap.minFilter = THREE.LinearMipmapLinearFilter;
+  diffuseMap.generateMipmaps = true;
+  diffuseMap.userData = { isSharedAsset: true, isHaystackDiffuseMap: true };
+  diffuseMap.needsUpdate = true;
+
+  const bumpMap = new THREE.DataTexture(bumpData, size, size, THREE.RGBAFormat);
+  bumpMap.colorSpace = THREE.NoColorSpace;
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(3, 2);
+  bumpMap.magFilter = THREE.LinearFilter;
+  bumpMap.minFilter = THREE.LinearMipmapLinearFilter;
+  bumpMap.generateMipmaps = true;
+  bumpMap.userData = { isSharedAsset: true, isHaystackBumpMap: true };
+  bumpMap.needsUpdate = true;
+
+  cachedHaystackTextures = { diffuseMap, bumpMap };
+  return cachedHaystackTextures;
+}
+
+/**
+ * Builds a simple classic haystack (round plump lower base, smooth rounded dome top)
+ * using a crop-field straw palette desaturated by 10% and a procedural bump map for depth.
  */
 export function buildHaystackMesh(scale: number = 1.0): THREE.Group {
   const group = new THREE.Group();
   group.name = 'OuterHaystack';
 
+  const { diffuseMap, bumpMap } = getHaystackTextures();
   const hayMat = new THREE.MeshStandardMaterial({
-    color: 0xd9a838,
-    roughness: 0.92,
+    color: 0xffffff,
+    map: diffuseMap,
+    bumpMap,
+    bumpScale: 0.055,
+    roughness: 0.94,
     metalness: 0.0,
-    flatShading: true,
+    flatShading: false,
   });
 
-  // Main domed haystack mound
-  const moundGeo = new THREE.ConeGeometry(0.42 * scale, 0.58 * scale, 7);
+  // Simple rounded haystack silhouette: plump round lower base tapering to a smooth rounded crown
+  const profile: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.39 * scale, 0.0),
+    new THREE.Vector2(0.45 * scale, 0.10 * scale),
+    new THREE.Vector2(0.46 * scale, 0.22 * scale),
+    new THREE.Vector2(0.42 * scale, 0.35 * scale),
+    new THREE.Vector2(0.34 * scale, 0.48 * scale),
+    new THREE.Vector2(0.22 * scale, 0.59 * scale),
+    new THREE.Vector2(0.10 * scale, 0.66 * scale),
+    new THREE.Vector2(0.0, 0.69 * scale),
+  ];
+
+  const moundGeo = new THREE.LatheGeometry(profile, 22);
+  moundGeo.computeVertexNormals();
   const moundMesh = new THREE.Mesh(moundGeo, hayMat);
   moundMesh.name = 'HaystackMound';
-  moundMesh.position.y = 0.29 * scale;
   moundMesh.castShadow = true;
   moundMesh.receiveShadow = true;
   group.add(moundMesh);
-
-  // Small rolled hay bale next to it
-  const baleGeo = new THREE.CylinderGeometry(0.18 * scale, 0.18 * scale, 0.34 * scale, 8);
-  baleGeo.rotateZ(Math.PI * 0.5);
-  const baleMesh = new THREE.Mesh(baleGeo, hayMat);
-  baleMesh.name = 'HayBale';
-  baleMesh.position.set(0.42 * scale, 0.18 * scale, 0.22 * scale);
-  baleMesh.rotation.y = 0.4;
-  baleMesh.castShadow = true;
-  baleMesh.receiveShadow = true;
-  group.add(baleMesh);
 
   group.userData = {
     isOuterDecoration: true,

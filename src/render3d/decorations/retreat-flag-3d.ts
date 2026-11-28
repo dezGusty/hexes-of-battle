@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getTeamColorHex } from '../units/unit-mesh-builder';
+import { getWindThresholds } from './wind-system';
 
 export interface RetreatFlagUserData {
   isRetreatFlagCloth: boolean;
@@ -481,7 +482,7 @@ export function createRetreatFlagMesh(
   poleMesh.receiveShadow = true;
   flagGroup.add(poleMesh);
 
-  // 2. Iron base bracket / ground mounting ring
+  // 2. Iron base bracket / stepped ground mounting ferrule
   const baseHeight = 0.024;
   const baseGeo = new THREE.CylinderGeometry(0.036, 0.052, baseHeight, 12);
   baseGeo.translate(0, baseHeight * 0.5, 0);
@@ -494,10 +495,16 @@ export function createRetreatFlagMesh(
   baseMesh.name = 'BaseMount';
   flagGroup.add(baseMesh);
 
-  // 3. Burnished golden spear finial at top
+  const ferruleGeo = new THREE.CylinderGeometry(0.014, 0.024, 0.035, 10);
+  ferruleGeo.translate(0, baseHeight + 0.0175, 0);
+  const ferruleMesh = new THREE.Mesh(ferruleGeo, baseMat);
+  ferruleMesh.name = 'BaseFerrule';
+  flagGroup.add(ferruleMesh);
+
+  // 3. Burnished golden spear finial with decorative orb collar at top
   const finialHeight = 0.072;
   const finialGeo = new THREE.ConeGeometry(0.0168, finialHeight, 8);
-  finialGeo.translate(0, poleHeight + finialHeight * 0.5, 0);
+  finialGeo.translate(0, poleHeight + 0.014 + finialHeight * 0.5, 0);
   const finialMat = new THREE.MeshStandardMaterial({
     color: 0xd8b240,
     roughness: 0.35,
@@ -506,6 +513,28 @@ export function createRetreatFlagMesh(
   const finialMesh = new THREE.Mesh(finialGeo, finialMat);
   finialMesh.name = 'Finial';
   flagGroup.add(finialMesh);
+
+  const finialOrbGeo = new THREE.SphereGeometry(0.0155, 10, 8);
+  finialOrbGeo.translate(0, poleHeight + 0.008, 0);
+  const finialOrbMesh = new THREE.Mesh(finialOrbGeo, finialMat);
+  finialOrbMesh.name = 'FinialOrb';
+  flagGroup.add(finialOrbMesh);
+
+  // Brass hoist rings anchoring the cloth to the pole + lower decorative collar
+  const hoistRingGeo = new THREE.TorusGeometry(0.0125, 0.0032, 6, 12);
+  hoistRingGeo.rotateX(Math.PI * 0.5);
+  for (const ringY of [0.815, 0.68, 0.545]) {
+    const ringMesh = new THREE.Mesh(hoistRingGeo, finialMat);
+    ringMesh.name = 'HoistRing';
+    ringMesh.position.y = ringY;
+    flagGroup.add(ringMesh);
+  }
+
+  const lowerCollarGeo = new THREE.CylinderGeometry(0.0135, 0.0135, 0.016, 10);
+  lowerCollarGeo.translate(0, 0.515, 0);
+  const lowerCollarMesh = new THREE.Mesh(lowerCollarGeo, finialMat);
+  lowerCollarMesh.name = 'PoleCollar';
+  flagGroup.add(lowerCollarMesh);
 
   // 4. Square Cloth Banner (Flag) (width reduced to match height: 0.288 x 0.288)
   // Higher subdivisions (20x20) for realistic cloth billowing and ripples under varying wind intensity
@@ -521,8 +550,8 @@ export function createRetreatFlagMesh(
   const teamColor = getTeamColorHex(armyIndex, false);
   const clothMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.85,
-    metalness: 0.05,
+    roughness: 0.78,
+    metalness: 0.08,
     side: THREE.DoubleSide,
   });
 
@@ -622,20 +651,30 @@ export function updateRetreatFlagWind(
 
   const orig = clothMesh.userData.originalPositions as Float32Array;
   const length = clothMesh.userData.length || 0.288;
+  const height = clothMesh.userData.height || 0.288;
   const phase = clothMesh.userData.phaseOffset || 0;
+
+  // Compute weighted cloth extension from calm/low wind ("1" / "|\") to strong wind ("|-").
+  // At or above strongStrengthThreshold, extension reaches 1.0 (fully extended horizontally).
+  const { strongStrengthThreshold } = getWindThresholds();
+  const calmFloor = 0.15;
+  const thresholdSpan = Math.max(0.25, strongStrengthThreshold - calmFloor);
+  const rawExt = Math.max(0, Math.min(1, (strength - calmFloor) / thresholdSpan));
+  const extension = rawExt * rawExt * (3 - 2 * rawExt); // smoothstep 0..1
+  const droopFactor = 1.0 - extension;
+
+  // Max droop angle ~80 deg in calm air ("1"), ~65 deg in light breeze ("|\"), 0 deg at strong threshold ("|-")
+  const maxDroopRad = (80 * Math.PI) / 180;
+  const droopRad = droopFactor * maxDroopRad;
 
   // Flapping frequency scales with wind strength: gentle breeze is slow, strong gale flaps briskly
   const freqScale = 0.8 + strength * 0.45;
   const t = timeSec * freqScale;
 
-  // Wave amplitudes scale with wind strength
-  const billowAmp = 0.034 * Math.sqrt(strength);
-  const rippleAmp = 0.010 * strength;
-
-  // Aerodynamic lift vs. gravity droop:
-  // In light wind (strength < 1), the free fly edge droops slightly under gravity (-Y).
-  // In strong wind (strength > 1), horizontal aerodynamic tension keeps it taut and slightly raised.
-  const liftFactor = (strength - 1.0) * 0.015;
+  // Wave amplitudes scale with wind strength and extension
+  const billowAmp = (0.008 + 0.028 * extension) * Math.sqrt(Math.max(0.15, strength));
+  const rippleAmp = (0.002 + 0.009 * extension) * strength;
+  const microAmp = 0.003 * extension * strength;
 
   for (let i = 0; i < posAttr.count; i++) {
     const i3 = i * 3;
@@ -644,21 +683,35 @@ export function updateRetreatFlagWind(
 
     // Local x goes from 0 (at the pole) to length (at the tip)
     const u = Math.max(0, Math.min(1, ox / length));
-    // Anchored firmly at pole (u=0), maximum wave at tip (u=1)
-    const weight = Math.pow(u, 1.25);
+    // Vertical normalized coordinate: 0 at bottom edge, 1 at top edge
+    const v = Math.max(0, Math.min(1, oy / height + 0.5));
+    // Anchored firmly at pole (u=0), maximum motion at free fly edge (u=1)
+    const weight = Math.pow(u, 1.2);
 
-    // Primary waving billow + secondary ripple harmonic
+    // Weighted gravity hang: cloth bends downward along a natural curve while preserving length
+    const localDroop = droopRad * (0.82 + 0.18 * u);
+    const cosD = Math.cos(localDroop);
+    const sinD = Math.sin(localDroop);
+
+    // Primary waving billow + secondary ripple harmonic + micro flutter
     const wave1 = Math.sin(10.5 * ox - 3.2 * t + phase) * billowAmp;
     const wave2 = Math.sin(20.0 * ox - 5.0 * t + phase * 1.5) * rippleAmp;
-    // Micro flutter ripples visible at higher subdivisions
-    const wave3 = Math.sin(34.0 * ox - 7.5 * t + phase * 2.2) * (0.003 * strength);
-    const waveZ = (wave1 + wave2 + wave3) * weight;
+    const wave3 = Math.sin(34.0 * ox - 7.5 * t + phase * 2.2) * microAmp;
 
-    // Vertical flutter + aerodynamic lift/droop
-    const waveY = (-Math.cos(8.0 * ox - 2.8 * t + phase) * 0.009 * Math.sqrt(strength) + liftFactor * u) * weight;
+    // Soft vertical drapery pleats across the hanging fabric body (0 at hoist and fly edge)
+    const drapeFold = Math.sin(u * Math.PI * 3.0) * 0.008 * droopFactor * (1.0 - 0.35 * v);
+    const waveZ = (wave1 + wave2 + wave3 + drapeFold) * weight;
 
+    // Gentle vertical wave flutter (smaller when hanging, brisker when flying)
+    const waveY = -Math.cos(8.0 * ox - 2.8 * t + phase) * (0.003 + 0.007 * extension) * Math.sqrt(Math.max(0.15, strength)) * weight;
+
+    // Slight horizontal contraction from Z-wave curvature when flying
+    const finalX = ox * cosD;
+    const finalY = oy - ox * sinD + waveY;
+
+    posAttr.setX(i, finalX);
+    posAttr.setY(i, finalY);
     posAttr.setZ(i, waveZ);
-    posAttr.setY(i, oy + waveY);
   }
 
   posAttr.needsUpdate = true;

@@ -118,7 +118,7 @@ export class BattleMenuPanel {
     private lastAppliedCorpseDuration: number = DEFAULT_CORPSE_DURATION_SEC;
     private isUpdatingSoundValues: boolean = false;
 
-    private closeButton: FancyButton = new FancyButton({
+    public closeButton: FancyButton = new FancyButton({
         ...this.THIN_BUTTON_STYLE
     });
 
@@ -951,10 +951,10 @@ export class BattleMenuPanel {
         }
 
         // ============================================================
-        // CLOSE BUTTON
+        // CLOSE BUTTON (aligned with left-side category tabs)
         // ============================================================
-        this.closeButton.position.set((panelWidth - 180) / 2, 824);
-        this.closeButton.width = 180;
+        this.closeButton.position.set(sidebarX, 824);
+        this.closeButton.width = tabWidth;
         this.closeButton.height = 54;
         this.closeButton.text = new Text({
             ...BattleMenuPanel.DEFAULT_FONT_STYLE,

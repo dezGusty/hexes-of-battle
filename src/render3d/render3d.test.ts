@@ -952,9 +952,9 @@ describe('3D Graphics Engine & Rendering Systems', () => {
       expect(hud.versionText?.visible).toBe(true);
       expect(hud.isFpsVisible()).toBe(true);
 
-      // Update with 60 FPS -> shows current and 5-second average
+      // Update with 60 FPS -> shows current and 5-second average on 3 lines
       hud.update(16.6, 59.8);
-      expect(hud.fpsText?.text).toBe('FPS: 60 (60)');
+      expect(hud.fpsText?.text).toBe('FPS\n60\n(60)');
       expect(hud.versionText?.visible).toBe(true);
 
       // Update with lower FPS over 5 seconds -> current updates while 5s average reflects history
@@ -962,7 +962,7 @@ describe('3D Graphics Engine & Rendering Systems', () => {
         hud.update(1000, 60);
       }
       hud.update(1000, 30);
-      expect(hud.fpsText?.text).toBe('FPS: 30 (54)');
+      expect(hud.fpsText?.text).toBe('FPS\n30\n(54)');
 
       // Toggle FPS visibility
       hud.setFpsVisible(false);
@@ -5637,6 +5637,230 @@ describe('3D Graphics Engine & Rendering Systems', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it('should double swamp grass density, spawn <=100-vertex sunken logs on ~60% of swamp hexes, and add stone/rock decorations on hill hexes', async () => {
+      const {
+        SUNKEN_LOG_VARIANTS,
+        MAX_SUNKEN_LOG_VERTICES,
+        createSunkenLogMesh,
+        countObjectVertices,
+      } = await import('./decorations/battle-terrain-props-3d');
+
+      // 1. Verify both sunken log models exist and each has <= 100 vertices
+      expect(SUNKEN_LOG_VARIANTS.length).toBe(2);
+      for (const variant of SUNKEN_LOG_VARIANTS) {
+        const log = createSunkenLogMesh(variant);
+        const vertCount = countObjectVertices(log);
+        expect(vertCount).toBeGreaterThan(0);
+        expect(vertCount).toBeLessThanOrEqual(MAX_SUNKEN_LOG_VERTICES);
+      }
+
+      // 2. Verify swamp tiles have 2x as many grass clumps on average as plain tiles
+      const outerPerimeterClumps = 72;
+      const plainMap = new HexMap(10, 10);
+      const plainBoard = new HexBoard3D(plainMap, {
+        getTerrain: () => TerrainType.PLAIN,
+      });
+      const plainTileGrass = plainBoard.grassSystem.getCount() - outerPerimeterClumps;
+      expect(plainBoard.getHillRockCount()).toBe(0);
+
+      const swampMap = new HexMap(10, 10);
+      const swampBoard = new HexBoard3D(swampMap, {
+        getTerrain: () => TerrainType.SWAMP,
+      });
+      const swampTileGrass = swampBoard.grassSystem.getCount() - outerPerimeterClumps;
+
+      const avgPlainGrassPerHex = plainTileGrass / (10 * 10);
+      const avgSwampGrassPerHex = swampTileGrass / (10 * 10);
+      expect(avgSwampGrassPerHex / avgPlainGrassPerHex).toBeCloseTo(2.0, 4);
+
+      // 3. Verify ~60% of swamp hexes get a sunken log, with both variants chosen
+      let logCount = 0;
+      const seenVariants = new Set<string>();
+      for (let x = 0; x < 10; x++) {
+        for (let y = 0; y < 10; y++) {
+          const log = swampBoard.getSunkenLogForHex(x, y);
+          if (log) {
+            logCount++;
+            expect(countObjectVertices(log)).toBeLessThanOrEqual(100);
+            seenVariants.add(log.userData.logVariant);
+          }
+        }
+      }
+      const spawnRate = logCount / 100;
+      expect(spawnRate).toBeGreaterThanOrEqual(0.45);
+      expect(spawnRate).toBeLessThanOrEqual(0.75);
+      expect(seenVariants.size).toBe(2);
+
+      // 4. Verify hill hexes spawn stone/rock decorations
+      const hillMap = new HexMap(6, 6);
+      const hillBoard = new HexBoard3D(hillMap, {
+        getTerrain: (x, y) => (x < 3 && y < 3 ? TerrainType.HILL : TerrainType.PLAIN),
+      });
+      expect(hillBoard.getHillRockCount()).toBeGreaterThanOrEqual(18); // 9 hill hexes * >= 2 stones
+      const rockMesh = hillBoard.terrainPropsGroup.getObjectByName('BattleHillRocksInstanced') as THREE.InstancedMesh;
+      expect(rockMesh).toBeTruthy();
+      expect(rockMesh.count).toBe(hillBoard.getHillRockCount());
+
+      plainBoard.dispose();
+      swampBoard.dispose();
+      hillBoard.dispose();
+    });
+
+    it('should scale TopSidePanel 50% larger, clear the Menu button, and toggle hidden-by-default camera controls below it', async () => {
+      const { TopSidePanel } = await import('../ui/top-side-panel');
+      const { CommonControls } = await import('../ui/common-controls');
+      const { Container, Texture } = await import('pixi.js');
+
+      expect(TopSidePanel.PANEL_WIDTH).toBe(1560);
+      expect(TopSidePanel.DEFAULT_BANNER_SIZE).toBe(60);
+
+      const parent = new Container();
+      const fakeSheet: any = {
+        textures: {
+          'panel.png': Texture.WHITE,
+          'progress_bg.png': Texture.WHITE,
+        },
+      };
+      const panel = new TopSidePanel(parent, fakeSheet);
+      const controls = new CommonControls({ zoomMin: 75, zoomMax: 400, zoomStep: 5, zoomValue: 100 });
+      controls.initializeButtons();
+
+      // 1. On 1920px stage: TopSidePanel leaves clear room for Menu button (4..134)
+      const menuRight = controls.menuButton!.position.x + controls.menuButton!.width;
+      const layout1920 = panel.centerInViewport(1920);
+      expect(layout1920.x).toBeGreaterThanOrEqual(menuRight + 10);
+
+      // 2. On ultrawide 2560px stage: centered cleanly
+      const layout2560 = panel.centerInViewport(2560);
+      expect(layout2560.x).toBe(Math.round((2560 - TopSidePanel.PANEL_WIDTH) / 2));
+
+      // 3. On narrow stage (1280px): scales down to never overlap Menu button
+      const layoutNarrow = panel.centerInViewport(1280);
+      expect(layoutNarrow.x).toBeGreaterThanOrEqual(menuRight + 10);
+
+      // 4. Camera dropdown button is to the right of TopSidePanel; camera controls panel is hidden by default and lower than TopSidePanel
+      controls.layoutCameraControls(layout1920.rightX, layout1920.bottomY);
+      expect(controls.cameraDropdownButton).toBeDefined();
+      expect(controls.cameraDropdownButton!.position.x).toBeGreaterThan(layout1920.rightX);
+      expect(controls.isCameraControlsVisible()).toBe(false);
+      expect(controls.cameraControlsPanel!.visible).toBe(false);
+      expect(controls.cameraControlsPanel!.position.y).toBeGreaterThan(layout1920.bottomY);
+
+      // Clicking toggles visibility on and off
+      controls.cameraDropdownButton!.onPress.emit();
+      expect(controls.isCameraControlsVisible()).toBe(true);
+      expect(controls.cameraControlsPanel!.visible).toBe(true);
+
+      controls.cameraDropdownButton!.onPress.emit();
+      expect(controls.isCameraControlsVisible()).toBe(false);
+      expect(controls.cameraControlsPanel!.visible).toBe(false);
+
+      // 5. BattleHud2D centers "Hexes Of Battle v.X" under Turn, doubles camera panel & blocks clicks, and puts 3-line 2x FPS to right of camera button
+      const hexMap = new HexMap(10, 8);
+      const battle = new Battle(hexMap);
+      battle.initializeToSize(10, 8);
+      const settings = new BattleSettings();
+      const baseFpsFontSize = settings.debug.fpsFontSize || 14;
+      const hud = new BattleHud2D({ uiSheet: fakeSheet, softCursorTextures: {} } as any, settings, battle);
+      hud.topSidePanel = panel;
+      hud.commonControls = controls;
+      hud.resize(2560, 1080);
+      expect(hud.versionText).toBeDefined();
+      expect(hud.versionText!.anchor.x).toBeCloseTo(0.5, 3);
+      expect(hud.versionText!.x).toBe(Math.round(2560 / 2));
+      expect(hud.versionText!.y).toBeGreaterThan(60);
+
+      // Camera panel includes Rotate Left / Rotate Right to the left of Zoom and Reset Camera on the right, blocks scene clicks only when visible, and shows tooltips on hover
+      expect(CommonControls.CAMERA_PANEL_WIDTH).toBe(752);
+      expect(CommonControls.CAMERA_PANEL_HEIGHT).toBe(96);
+      expect(controls.rotateLeftButton).toBeDefined();
+      expect(controls.rotateRightButton).toBeDefined();
+      expect(controls.resetCameraButton).toBeDefined();
+      expect(controls.rotateLeftButton!.position.x).toBeLessThan(controls.rotateRightButton!.position.x);
+      expect(controls.rotateRightButton!.position.x).toBeLessThan(controls.zoomOutButton!.position.x);
+      expect(controls.resetCameraButton!.position.x).toBeGreaterThan(controls.altitudeDownButton!.position.x);
+      expect(controls.cameraTooltipContainer?.visible).toBe(false);
+
+      const expectedTooltips: Array<[any, string]> = [
+        [controls.rotateLeftButton, 'Rotate left (Q)'],
+        [controls.rotateRightButton, 'Rotate right (E)'],
+        [controls.zoomOutButton, 'Zoom out'],
+        [controls.zoomInButton, 'Zoom in'],
+        [controls.altitudeUpButton, 'Camera tilt up'],
+        [controls.altitudeDownButton, 'Camera tilt down'],
+        [controls.resetCameraButton, 'Reset camera'],
+      ];
+      for (const [btn, label] of expectedTooltips) {
+        btn.onHover.emit();
+        expect(controls.cameraTooltipContainer?.visible).toBe(true);
+        expect(controls.cameraTooltipText?.text).toBe(label);
+        btn.onOut.emit();
+        expect(controls.cameraTooltipContainer?.visible).toBe(false);
+      }
+
+      const camPanel = hud.commonControls.cameraControlsPanel!;
+      const panelMidX = camPanel.position.x + CommonControls.CAMERA_PANEL_WIDTH * 0.5;
+      const panelMidY = camPanel.position.y + CommonControls.CAMERA_PANEL_HEIGHT * 0.5;
+      expect(hud.isPointerOverUI(panelMidX, panelMidY)).toBe(false);
+      hud.commonControls.setCameraControlsVisible(true);
+      expect(hud.isPointerOverUI(panelMidX, panelMidY)).toBe(true);
+
+      // FPS counter is to the right of the camera toggle button, 3-line format, 2x font size
+      const camBtnRight =
+        hud.commonControls.cameraDropdownButton!.position.x + CommonControls.CAMERA_DROPDOWN_WIDTH;
+      expect(hud.fpsText!.x).toBeGreaterThan(camBtnRight);
+      expect((hud.fpsText!.style as any).fontSize).toBe(baseFpsFontSize * 2);
+      hud.update(16, 59);
+      expect(hud.fpsText!.text).toBe('FPS\n59\n(59)');
+    });
+
+    it('should build a simple rounded haystack with desaturated straw diffuse texture and bump map', async () => {
+      const { buildHaystackMesh } = await import('./decorations/battle-environment-3d');
+      const haystack = buildHaystackMesh(1.0);
+      expect(haystack.name).toBe('OuterHaystack');
+
+      const mound = haystack.getObjectByName('HaystackMound') as THREE.Mesh;
+      expect(mound).toBeDefined();
+      expect(haystack.getObjectByName('HayBale')).toBeUndefined();
+
+      const mat = mound.material as THREE.MeshStandardMaterial;
+      expect(mat.flatShading).toBe(false);
+      expect(mat.map).toBeTruthy();
+      expect(mat.map?.userData?.isHaystackDiffuseMap).toBe(true);
+      expect(mat.bumpMap).toBeTruthy();
+      expect(mat.bumpMap?.userData?.isHaystackBumpMap).toBe(true);
+      expect(mat.bumpScale).toBeGreaterThan(0);
+    });
+
+    it('should initialize BattleView3D camera tilted up by 2 steps (-0.2 rad) and zoomed in by 1 step (-2 distance)', () => {
+      const container = document.createElement('div');
+      Object.defineProperty(container, 'clientWidth', { value: 1920, configurable: true });
+      Object.defineProperty(container, 'clientHeight', { value: 1080, configurable: true });
+
+      const hexMap = new HexMap(10, 7);
+      const battle = new Battle(hexMap);
+      battle.initializeToSize(10, 7);
+      const settings = new BattleSettings();
+      const view = new BattleView3D(container, hexMap, battle, settings);
+
+      const sm = view.sceneManager as any;
+      expect(sm.cameraPitch).toBeCloseTo(Math.PI * 0.32 - 0.2, 5);
+      expect(sm.cameraDistance).toBeCloseTo(16.0, 5);
+      expect(sm.cameraTarget.z).toBeCloseTo(1.5, 5);
+
+      // Resetting camera preserves the battle map defaults
+      view.sceneManager.rotateCamera(0.4, 0.2);
+      view.sceneManager.zoomCamera(4);
+      view.sceneManager.panCamera(3, -4);
+      view.sceneManager.resetCamera();
+      expect(sm.cameraPitch).toBeCloseTo(Math.PI * 0.32 - 0.2, 5);
+      expect(sm.cameraDistance).toBeCloseTo(16.0, 5);
+      expect(sm.cameraTarget.x).toBeCloseTo(0, 5);
+      expect(sm.cameraTarget.z).toBeCloseTo(1.5, 5);
+
+      view.destroy();
     });
   });
 });

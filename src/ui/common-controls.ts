@@ -239,6 +239,11 @@ export class CommonControls {
   public static readonly SURRENDER_BUTTON_BOUNDS = { x: 402, y: 58, width: 120, height: 40 };
   public static readonly EXIT_REPLAY_BUTTON_BOUNDS = { x: 4, y: 58, width: 150, height: 40 };
 
+  public static readonly CAMERA_DROPDOWN_WIDTH = 68;
+  public static readonly CAMERA_DROPDOWN_HEIGHT = 44;
+  public static readonly CAMERA_PANEL_WIDTH = 752;
+  public static readonly CAMERA_PANEL_HEIGHT = 96;
+
   private panelOrigin: { x: number; y: number } = { ...CommonControls.DEFAULT_PANEL_ORIGIN };
 
   public menuButton?: FancyButton;
@@ -251,11 +256,21 @@ export class CommonControls {
   public isAutoBattleEnabled: boolean = false;
   public autoBattlePersonality: CPUPersonalityType = CPUPersonalityType.DEFENSIVE;
 
+  public rotateLeftButton?: FancyButton;
+  public rotateRightButton?: FancyButton;
   public zoomInButton?: FancyButton;
   public zoomOutButton?: FancyButton;
   public zoomSlider?: Slider;
   public altitudeUpButton?: FancyButton;
   public altitudeDownButton?: FancyButton;
+  public resetCameraButton?: FancyButton;
+  public cameraDropdownButton?: FancyButton;
+  public cameraControlsPanel?: Container;
+  public cameraTooltipContainer?: Container;
+  public cameraTooltipText?: Text;
+  private cameraTooltipBg?: Graphics;
+  private cameraArrowText?: Text;
+  private _cameraControlsVisible: boolean = false;
   public nextTurnButton?: FancyButton;
   public nextUnitButton?: FancyButton;
   public restButton?: FancyButton;
@@ -345,10 +360,86 @@ export class CommonControls {
   }
 
   public initializeButtons() {
+    // Camera Controls Toggle Button (icon + arrow only, no text description)
+    this.cameraDropdownButton = new FancyButton({ ...this.DEFAULT_BUTTON_STYLE });
+    this.cameraDropdownButton.position.set(1754, 8);
+    this.cameraDropdownButton.width = 68;
+    this.cameraDropdownButton.height = 44;
+    this.decorateActionButton(this.cameraDropdownButton, 68, 44, false);
+
+    // Vector camera icon (body + viewfinder + lens)
+    const camIcon = new Graphics();
+    camIcon.eventMode = "none";
+    camIcon
+      .roundRect(12, 14, 24, 16, 3)
+      .fill({ color: 0xf5e6c4, alpha: 0.95 })
+      .roundRect(18, 10, 10, 5, 1.5)
+      .fill({ color: 0xf5e6c4, alpha: 0.95 });
+    camIcon
+      .circle(24, 22, 5.2)
+      .fill({ color: 0x1a120b, alpha: 1 })
+      .circle(24, 22, 2.8)
+      .fill({ color: 0xd4af37, alpha: 0.95 });
+    this.cameraDropdownButton.addChild(camIcon);
+
+    this.cameraArrowText = new Text({
+      text: "▼",
+      style: {
+        fontFamily: "sans-serif",
+        fontSize: 13,
+        fill: "#f5e6c4",
+        align: "center",
+      },
+    });
+    this.cameraArrowText.anchor.set(0.5);
+    this.cameraArrowText.position.set(51, 22);
+    this.cameraArrowText.eventMode = "none";
+    this.cameraDropdownButton.addChild(this.cameraArrowText);
+
+    this.cameraDropdownButton.onPress.connect(() => {
+      this.toggleCameraControls();
+    });
+
+    // Collapsible Camera Controls Panel (hidden by default, 2x size, positioned lower than TopSidePanel)
+    this.cameraControlsPanel = new Container();
+    this.cameraControlsPanel.label = "CameraControlsPanel";
+    this.cameraControlsPanel.position.set(1250, 76);
+    this.cameraControlsPanel.visible = false;
+    this.cameraControlsPanel.eventMode = "static";
+    this.cameraControlsPanel.on("pointerdown", (e) => e.stopPropagation());
+    this.cameraControlsPanel.on("pointerup", (e) => e.stopPropagation());
+    this.cameraControlsPanel.on("pointertap", (e) => e.stopPropagation());
+    this._cameraControlsVisible = false;
+
+    const camPanelW = CommonControls.CAMERA_PANEL_WIDTH;
+    const camPanelH = CommonControls.CAMERA_PANEL_HEIGHT;
+    const camPanelBg = new Graphics();
+    camPanelBg
+      .roundRect(0, 0, camPanelW, camPanelH, 10)
+      .fill({ color: 0x15110d, alpha: 0.94 })
+      .stroke({ width: 2.5, color: 0xd4af37, alpha: 0.9 });
+    camPanelBg.eventMode = "static";
+    camPanelBg.on("pointerdown", (e) => e.stopPropagation());
+    camPanelBg.on("pointerup", (e) => e.stopPropagation());
+    camPanelBg.on("pointertap", (e) => e.stopPropagation());
+    this.cameraControlsPanel.addChild(camPanelBg);
+
+    this.rotateLeftButton = new FancyButton({ ...this.SMALL_BUTTON_STYLE });
+    this.rotateLeftButton.position.set(24, 24);
+    this.rotateLeftButton.width = 48;
+    this.rotateLeftButton.height = 48;
+    this.rotateLeftButton.addChild(this.createRotateArrowIcon("left"));
+
+    this.rotateRightButton = new FancyButton({ ...this.SMALL_BUTTON_STYLE });
+    this.rotateRightButton.position.set(84, 24);
+    this.rotateRightButton.width = 48;
+    this.rotateRightButton.height = 48;
+    this.rotateRightButton.addChild(this.createRotateArrowIcon("right"));
+
     this.zoomOutButton = new FancyButton({ ...this.SMALL_BUTTON_STYLE, icon: "glyph_minus.png" });
-    this.zoomOutButton.position.set(1390, 30);
-    this.zoomOutButton.width = 24;
-    this.zoomOutButton.height = 24;
+    this.zoomOutButton.position.set(144, 24);
+    this.zoomOutButton.width = 48;
+    this.zoomOutButton.height = 48;
 
     this.zoomSlider = new Slider({
       bg: "thin_button_normal.png",
@@ -370,34 +461,81 @@ export class CommonControls {
       value: this.options.zoomValue ?? 50,
       showValue: false,
     });
-    this.zoomSlider.position.set(1420, 30 + 6);
-    this.zoomSlider.width = 144;
-    this.zoomSlider.height = 12;
+    this.zoomSlider.position.set(204, 36);
+    this.zoomSlider.width = 288;
+    this.zoomSlider.height = 24;
 
     this.zoomInButton = new FancyButton({ ...this.SMALL_BUTTON_STYLE, icon: "glyph_plus.png" });
-    this.zoomInButton.position.set(1570, 30);
-    this.zoomInButton.width = 24;
-    this.zoomInButton.height = 24;
+    this.zoomInButton.position.set(504, 24);
+    this.zoomInButton.width = 48;
+    this.zoomInButton.height = 48;
 
     this.altitudeUpButton = new FancyButton({ ...this.SMALL_BUTTON_STYLE });
-    this.altitudeUpButton.position.set(1600, 30);
-    this.altitudeUpButton.width = 24;
-    this.altitudeUpButton.height = 24;
+    this.altitudeUpButton.position.set(564, 24);
+    this.altitudeUpButton.width = 48;
+    this.altitudeUpButton.height = 48;
     this.altitudeUpButton.text = new Text({
       ...CommonControls.DEFAULT_FONT_STYLE,
       text: "▲",
-      style: { fontSize: 12, fill: "#DDFFFF", align: "center" },
+      style: { fontSize: 24, fill: "#DDFFFF", align: "center" },
     });
 
     this.altitudeDownButton = new FancyButton({ ...this.SMALL_BUTTON_STYLE });
-    this.altitudeDownButton.position.set(1630, 30);
-    this.altitudeDownButton.width = 24;
-    this.altitudeDownButton.height = 24;
+    this.altitudeDownButton.position.set(624, 24);
+    this.altitudeDownButton.width = 48;
+    this.altitudeDownButton.height = 48;
     this.altitudeDownButton.text = new Text({
       ...CommonControls.DEFAULT_FONT_STYLE,
       text: "▼",
-      style: { fontSize: 12, fill: "#DDFFFF", align: "center" },
+      style: { fontSize: 24, fill: "#DDFFFF", align: "center" },
     });
+
+    this.resetCameraButton = new FancyButton({ ...this.SMALL_BUTTON_STYLE });
+    this.resetCameraButton.position.set(684, 24);
+    this.resetCameraButton.width = 48;
+    this.resetCameraButton.height = 48;
+    this.resetCameraButton.addChild(this.createResetCameraIcon());
+
+    // Tooltip overlay for all camera controls panel buttons
+    this.cameraTooltipContainer = new Container();
+    this.cameraTooltipContainer.label = "CameraControlsTooltip";
+    this.cameraTooltipContainer.visible = false;
+    this.cameraTooltipContainer.eventMode = "none";
+
+    this.cameraTooltipBg = new Graphics();
+    this.cameraTooltipBg.eventMode = "none";
+    this.cameraTooltipText = new Text({
+      text: "",
+      style: {
+        fontFamily: "GustysSerpents",
+        fontSize: 15,
+        fill: "#f5e6c4",
+        align: "center",
+      },
+    });
+    this.cameraTooltipText.anchor.set(0.5);
+    this.cameraTooltipText.eventMode = "none";
+    this.cameraTooltipContainer.addChild(this.cameraTooltipBg, this.cameraTooltipText);
+
+    this.bindCameraButtonTooltip(this.rotateLeftButton, "Rotate left (Q)");
+    this.bindCameraButtonTooltip(this.rotateRightButton, "Rotate right (E)");
+    this.bindCameraButtonTooltip(this.zoomOutButton, "Zoom out");
+    this.bindCameraButtonTooltip(this.zoomInButton, "Zoom in");
+    this.bindCameraButtonTooltip(this.altitudeUpButton, "Camera tilt up");
+    this.bindCameraButtonTooltip(this.altitudeDownButton, "Camera tilt down");
+    this.bindCameraButtonTooltip(this.resetCameraButton, "Reset camera");
+
+    this.cameraControlsPanel.addChild(
+      this.rotateLeftButton,
+      this.rotateRightButton,
+      this.zoomOutButton,
+      this.zoomSlider,
+      this.zoomInButton,
+      this.altitudeUpButton,
+      this.altitudeDownButton,
+      this.resetCameraButton,
+      this.cameraTooltipContainer
+    );
 
     this.resetButton = new FancyButton({ ...this.DEFAULT_BUTTON_STYLE, icon: "glyph_reset.png" });
     this.resetButton.position.set(4, 460);
@@ -563,10 +701,14 @@ export class CommonControls {
     );
     this.exitReplayButton.visible = false;
 
+    bindButtonUISound(this.cameraDropdownButton);
+    bindButtonUISound(this.rotateLeftButton);
+    bindButtonUISound(this.rotateRightButton);
     bindButtonUISound(this.zoomOutButton);
     bindButtonUISound(this.zoomInButton);
     bindButtonUISound(this.altitudeUpButton);
     bindButtonUISound(this.altitudeDownButton);
+    bindButtonUISound(this.resetCameraButton);
     bindButtonUISound(this.resetButton);
     bindButtonUISound(this.activeAbility1Button);
     bindButtonUISound(this.unitRetreatButton);
@@ -699,13 +841,230 @@ export class CommonControls {
     this.unitRetreatButton.cursor = canRetreat ? "pointer" : "not-allowed";
   }
 
+  /**
+   * Creates a chunky golden-brass curved arrow icon with dark outline matching
+   * the style of the '+' and '-' zoom glyph icons.
+   */
+  private createRotateArrowIcon(direction: "left" | "right"): Graphics {
+    const g = new Graphics();
+    g.label = direction === "left" ? "RotateLeftIcon" : "RotateRightIcon";
+    g.eventMode = "none";
+
+    const cx = 24;
+    const cy = 25;
+    const r = 11.5;
+    const anticlockwise = direction === "left";
+    const startAngle = anticlockwise ? 0.28 * Math.PI : 0.72 * Math.PI;
+    const endAngle = anticlockwise ? -0.82 * Math.PI : -0.18 * Math.PI;
+
+    // Dark outline behind the curved shaft (matches glyph_plus / glyph_minus border)
+    g.arc(cx, cy, r, startAngle, endAngle, anticlockwise).stroke({
+      width: 8.4,
+      color: 0x1a120b,
+      cap: "round",
+      alpha: 0.98,
+    });
+    // Warm golden-brass shaft fill
+    g.arc(cx, cy, r, startAngle, endAngle, anticlockwise).stroke({
+      width: 4.6,
+      color: 0xe5c158,
+      cap: "round",
+      alpha: 1.0,
+    });
+
+    // Arrowhead at endAngle pointing along the arc's tangent
+    const tipBaseX = cx + Math.cos(endAngle) * r;
+    const tipBaseY = cy + Math.sin(endAngle) * r;
+    const dirSign = anticlockwise ? -1 : 1;
+    const tanX = -Math.sin(endAngle) * dirSign;
+    const tanY = Math.cos(endAngle) * dirSign;
+    const radX = Math.cos(endAngle);
+    const radY = Math.sin(endAngle);
+
+    const tipX = tipBaseX + tanX * 6.5;
+    const tipY = tipBaseY + tanY * 6.5;
+    const wingOutX = tipBaseX - tanX * 3.0 + radX * 6.0;
+    const wingOutY = tipBaseY - tanY * 3.0 + radY * 6.0;
+    const wingInX = tipBaseX - tanX * 3.0 - radX * 6.0;
+    const wingInY = tipBaseY - tanY * 3.0 - radY * 6.0;
+
+    g.poly([tipX, tipY, wingOutX, wingOutY, wingInX, wingInY])
+      .fill({ color: 0xe5c158, alpha: 1.0 })
+      .stroke({ width: 2.2, color: 0x1a120b, join: "round", alpha: 0.98 });
+
+    return g;
+  }
+
+  /**
+   * Creates a double-ended circular refresh/reset arrow icon (two rounded arcs
+   * pointing in opposite directions) in golden-brass with dark outline.
+   */
+  private createResetCameraIcon(): Graphics {
+    const g = new Graphics();
+    g.label = "ResetCameraIcon";
+    g.eventMode = "none";
+
+    const cx = 24;
+    const cy = 24;
+    const r = 11.5;
+
+    const arcs: Array<{ start: number; end: number }> = [
+      { start: -0.88 * Math.PI, end: -0.18 * Math.PI }, // upper arc -> points down-right
+      { start: 0.12 * Math.PI, end: 0.82 * Math.PI },   // lower arc -> points up-left
+    ];
+
+    for (const seg of arcs) {
+      g.arc(cx, cy, r, seg.start, seg.end, false).stroke({
+        width: 7.4,
+        color: 0x1a120b,
+        cap: "round",
+        alpha: 0.98,
+      });
+      g.arc(cx, cy, r, seg.start, seg.end, false).stroke({
+        width: 3.8,
+        color: 0xe5c158,
+        cap: "round",
+        alpha: 1.0,
+      });
+
+      const tipBaseX = cx + Math.cos(seg.end) * r;
+      const tipBaseY = cy + Math.sin(seg.end) * r;
+      const tanX = -Math.sin(seg.end);
+      const tanY = Math.cos(seg.end);
+      const radX = Math.cos(seg.end);
+      const radY = Math.sin(seg.end);
+
+      const tipX = tipBaseX + tanX * 5.8;
+      const tipY = tipBaseY + tanY * 5.8;
+      const wingOutX = tipBaseX - tanX * 2.6 + radX * 5.4;
+      const wingOutY = tipBaseY - tanY * 2.6 + radY * 5.4;
+      const wingInX = tipBaseX - tanX * 2.6 - radX * 5.4;
+      const wingInY = tipBaseY - tanY * 2.6 - radY * 5.4;
+
+      g.poly([tipX, tipY, wingOutX, wingOutY, wingInX, wingInY])
+        .fill({ color: 0xe5c158, alpha: 1.0 })
+        .stroke({ width: 2.0, color: 0x1a120b, join: "round", alpha: 0.98 });
+    }
+
+    return g;
+  }
+
+  private bindCameraButtonTooltip(btn: FancyButton, label: string): void {
+    btn.onHover.connect(() => {
+      this.showCameraTooltip(label, btn);
+    });
+    btn.onOut.connect(() => {
+      this.hideCameraTooltip();
+    });
+  }
+
+  public showCameraTooltip(label: string, anchorBtn: FancyButton): void {
+    if (!this.cameraTooltipContainer || !this.cameraTooltipBg || !this.cameraTooltipText) return;
+    this.cameraTooltipText.text = label;
+    const measuredW = Math.max(this.cameraTooltipText.width || 0, label.length * 8.5);
+    const boxW = Math.max(96, Math.ceil(measuredW) + 24);
+    const boxH = 32;
+
+    this.cameraTooltipBg.clear();
+    this.cameraTooltipBg
+      .roundRect(0, 0, boxW, boxH, 6)
+      .fill({ color: 0x15110d, alpha: 0.96 })
+      .stroke({ width: 1.8, color: 0xd4af37, alpha: 0.95 });
+
+    this.cameraTooltipText.position.set(boxW / 2, boxH / 2);
+
+    const anchorCenterX = anchorBtn.position.x + anchorBtn.width / 2;
+    const clampedX = Math.max(0, Math.min(CommonControls.CAMERA_PANEL_WIDTH - boxW, anchorCenterX - boxW / 2));
+    this.cameraTooltipContainer.position.set(Math.round(clampedX), CommonControls.CAMERA_PANEL_HEIGHT + 6);
+    this.cameraTooltipContainer.visible = true;
+  }
+
+  public hideCameraTooltip(): void {
+    if (this.cameraTooltipContainer) {
+      this.cameraTooltipContainer.visible = false;
+    }
+  }
+
+  public isCameraControlsVisible(): boolean {
+    return this._cameraControlsVisible;
+  }
+
+  public setCameraControlsVisible(visible: boolean): void {
+    this._cameraControlsVisible = visible;
+    if (this.cameraControlsPanel) {
+      this.cameraControlsPanel.visible = visible;
+    }
+    if (!visible) {
+      this.hideCameraTooltip();
+    }
+    if (this.cameraArrowText) {
+      this.cameraArrowText.text = visible ? "▲" : "▼";
+    }
+  }
+
+  public toggleCameraControls(): boolean {
+    this.setCameraControlsVisible(!this._cameraControlsVisible);
+    return this._cameraControlsVisible;
+  }
+
+  /**
+   * Positions the camera dropdown button immediately to the right of the top faction panel,
+   * and places the collapsible camera controls panel lower than the top faction area.
+   */
+  public layoutCameraControls(
+    topPanelRightX: number,
+    topPanelBottomY: number = 65
+  ): { buttonX: number; buttonRightX: number; buttonY: number } {
+    const btnX = Math.round(topPanelRightX + 14);
+    const btnY = 8;
+    if (this.cameraDropdownButton) {
+      this.cameraDropdownButton.position.set(btnX, btnY);
+    }
+    if (this.cameraControlsPanel) {
+      const panelW = CommonControls.CAMERA_PANEL_WIDTH;
+      const panelX = Math.max(8, btnX + CommonControls.CAMERA_DROPDOWN_WIDTH - panelW);
+      const panelY = Math.max(76, Math.round(topPanelBottomY + 14));
+      this.cameraControlsPanel.position.set(panelX, panelY);
+    }
+    return {
+      buttonX: btnX,
+      buttonRightX: btnX + CommonControls.CAMERA_DROPDOWN_WIDTH,
+      buttonY: btnY,
+    };
+  }
+
+  public containsCameraControlPoint(stageX: number, stageY: number): boolean {
+    if (this.cameraDropdownButton && this.cameraDropdownButton.visible) {
+      const bx = this.cameraDropdownButton.position.x;
+      const by = this.cameraDropdownButton.position.y;
+      if (
+        stageX >= bx &&
+        stageX <= bx + CommonControls.CAMERA_DROPDOWN_WIDTH &&
+        stageY >= by &&
+        stageY <= by + CommonControls.CAMERA_DROPDOWN_HEIGHT
+      ) {
+        return true;
+      }
+    }
+    if (this.cameraControlsPanel && this.cameraControlsPanel.visible) {
+      const px = this.cameraControlsPanel.position.x;
+      const py = this.cameraControlsPanel.position.y;
+      if (
+        stageX >= px &&
+        stageX <= px + CommonControls.CAMERA_PANEL_WIDTH &&
+        stageY >= py &&
+        stageY <= py + CommonControls.CAMERA_PANEL_HEIGHT
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public getControls(): Container[] {
     const results: Container[] = [];
-    if (this.zoomSlider) results.push(this.zoomSlider);
-    if (this.zoomInButton) results.push(this.zoomInButton);
-    if (this.zoomOutButton) results.push(this.zoomOutButton);
-    if (this.altitudeUpButton) results.push(this.altitudeUpButton);
-    if (this.altitudeDownButton) results.push(this.altitudeDownButton);
+    if (this.cameraDropdownButton) results.push(this.cameraDropdownButton);
+    if (this.cameraControlsPanel) results.push(this.cameraControlsPanel);
     if (this.unitRetreatButton) results.push(this.unitRetreatButton);
     if (this.restButton) results.push(this.restButton);
     if (this.nextTurnButton) results.push(this.nextTurnButton);

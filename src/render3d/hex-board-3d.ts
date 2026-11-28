@@ -43,6 +43,11 @@ import {
 import { WindState } from './decorations/wind-system';
 import { GrassFieldSystem, GrassModelType, GrassClumpInstanceData } from './decorations/grass-system-3d';
 import { BlowingLeavesSystem } from './decorations/blowing-leaves-3d';
+import {
+  SUNKEN_LOG_VARIANTS,
+  createSunkenLogMesh,
+  getBattleHillRockMaterial,
+} from './decorations/battle-terrain-props-3d';
 import { updateOverviewWheatWind } from './overview/overview-wheat-field-3d';
 import { TerrainSplattingContext } from './terrain-splatting';
 
@@ -89,6 +94,9 @@ export class HexBoard3D {
   private forestTreesByHex: Map<string, THREE.Object3D[]> = new Map();
   private forestTreeTemplates: Partial<Record<ForestTreeVariant, THREE.Object3D>> = {};
   private simpleTrees: boolean = false;
+  public readonly terrainPropsGroup: THREE.Group = new THREE.Group();
+  private sunkenLogsByHex: Map<string, THREE.Object3D> = new Map();
+  private hillRockInstancedCount: number = 0;
   public readonly retreatFlagsGroup: THREE.Group = new THREE.Group();
   public readonly outerDecorationsGroup: THREE.Group = new THREE.Group();
   public readonly grassSystem: GrassFieldSystem = new GrassFieldSystem();
@@ -199,6 +207,7 @@ export class HexBoard3D {
     this.gridBordersGroup.name = 'GridBorders';
     this.coordsGroup.name = 'CoordsLabels';
     this.forestTreesGroup.name = 'ForestTrees';
+    this.terrainPropsGroup.name = 'TerrainProps';
     this.retreatFlagsGroup.name = 'RetreatFlags';
     this.outerDecorationsGroup.name = 'OuterDecorations';
 
@@ -243,6 +252,7 @@ export class HexBoard3D {
     this.group.add(this.gridBordersGroup);
     this.group.add(this.coordsGroup);
     this.group.add(this.forestTreesGroup);
+    this.group.add(this.terrainPropsGroup);
     this.group.add(this.retreatFlagsGroup);
     this.group.add(this.outerDecorationsGroup);
     this.group.add(this.grassSystem.group);
@@ -500,6 +510,7 @@ export class HexBoard3D {
     this.tileMeshes.clear();
     this.tileMeshList = [];
     this.clearForestTrees();
+    this.clearTerrainProps();
     this.buildBoard();
   }
 
@@ -1740,6 +1751,7 @@ float hillTerrainNoise(vec2 p) {
     this.rebuildCoords();
     this.rebuildRetreatFlags();
     this.rebuildOuterDecorations();
+    this.rebuildTerrainProps();
     this.rebuildGrassField();
     this.updateTreeCanopiesForBlowingLeaves();
   }
@@ -1845,6 +1857,177 @@ float hillTerrainNoise(vec2 p) {
       });
     }
     this.forestTreesByHex.clear();
+  }
+
+  public getSunkenLogForHex(x: number, y: number): THREE.Object3D | null {
+    return this.sunkenLogsByHex.get(`${x},${y}`) ?? null;
+  }
+
+  public getHillRockCount(): number {
+    return this.hillRockInstancedCount;
+  }
+
+  private clearTerrainProps(): void {
+    while (this.terrainPropsGroup.children.length > 0) {
+      const child = this.terrainPropsGroup.children[0];
+      this.terrainPropsGroup.remove(child);
+      child.traverse((node) => {
+        if ((node as THREE.Mesh).isMesh) {
+          const mesh = node as THREE.Mesh;
+          if (mesh.geometry && !mesh.geometry.userData?.isSharedAsset) {
+            mesh.geometry.dispose();
+          }
+          if (Array.isArray(mesh.material)) {
+            mesh.material.forEach((m) => {
+              if (!m.userData?.isSharedAsset) m.dispose();
+            });
+          } else if (mesh.material && !mesh.material.userData?.isSharedAsset) {
+            mesh.material.dispose();
+          }
+        }
+      });
+    }
+    this.sunkenLogsByHex.clear();
+    this.hillRockInstancedCount = 0;
+  }
+
+  /**
+   * Populates terrain-specific 3D props:
+   * - Swamp hexes: 60% chance to spawn a randomly chosen sunken log model (2 variants, <=100 vertices each).
+   * - Hill hexes: low-poly flat-shaded stone/rock clusters similar to the global map's fieldstones.
+   */
+  public rebuildTerrainProps(): void {
+    this.clearTerrainProps();
+
+    const seededRand = (seed: number, salt: number) => {
+      const s = Math.sin(seed * 127.1 + salt * 311.7 + 0.37) * 43758.5453123;
+      return s - Math.floor(s);
+    };
+
+    const rockPalette = [0x8b8880, 0x7a7d76, 0x989184, 0x72767c];
+    const rockPlacements: Array<{
+      x: number;
+      y: number;
+      z: number;
+      rotX: number;
+      rotY: number;
+      rotZ: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      color: THREE.Color;
+    }> = [];
+
+    for (let x = 0; x < this.hexMap.width; x++) {
+      for (let y = 0; y < this.hexMap.height; y++) {
+        const terrain = this.getTerrainAt(x, y);
+        const seed = ((x * 73856093) ^ (y * 19349663) ^ 0x9e3779b9) >>> 0;
+        const center = this.hexToWorld(x, y);
+
+        if (terrain === TerrainType.SWAMP) {
+          // 60% chance for a swamp tile to have a sunken log decoration
+          if (seededRand(seed, 1) < 0.6) {
+            const variantIdx = Math.floor(seededRand(seed, 2) * SUNKEN_LOG_VARIANTS.length);
+            const variant = SUNKEN_LOG_VARIANTS[variantIdx];
+            const logMesh = createSunkenLogMesh(variant);
+
+            const angle = seededRand(seed, 3) * Math.PI * 2;
+            const radialDist = this.hexRadius * (0.2 + seededRand(seed, 4) * 0.36);
+            const lx = center.x + Math.cos(angle) * radialDist;
+            const lz = center.z + Math.sin(angle) * radialDist;
+            const ly = this.sampleElevationAtWorld(lx, lz) - 0.012;
+            const scale = 0.9 + seededRand(seed, 5) * 0.3;
+
+            logMesh.position.set(lx, ly, lz);
+            logMesh.rotation.y = seededRand(seed, 6) * Math.PI * 2;
+            logMesh.scale.setScalar(scale);
+            logMesh.userData = {
+              ...logMesh.userData,
+              hexX: x,
+              hexY: y,
+            };
+            logMesh.traverse((node) => {
+              node.updateMatrix();
+              node.matrixAutoUpdate = false;
+            });
+
+            this.terrainPropsGroup.add(logMesh);
+            logMesh.updateMatrixWorld(true);
+            this.sunkenLogsByHex.set(`${x},${y}`, logMesh);
+          }
+        } else if (terrain === TerrainType.HILL) {
+          // Place 1-2 low-poly stone/rock clusters near the hill rim/shoulders so center stays clear for units
+          const clusterCount = seededRand(seed, 10) < 0.55 ? 2 : 1;
+          const baseAngle = seededRand(seed, 11) * Math.PI * 2;
+
+          for (let c = 0; c < clusterCount; c++) {
+            const clusterAngle =
+              baseAngle + c * Math.PI + (seededRand(seed + c, 12) - 0.5) * 0.9;
+            const clusterDist = this.hexRadius * (0.44 + seededRand(seed + c, 13) * 0.28);
+            const cx = center.x + Math.cos(clusterAngle) * clusterDist;
+            const cz = center.z + Math.sin(clusterAngle) * clusterDist;
+
+            const stonesInCluster = 2 + Math.floor(seededRand(seed + c, 14) * 2); // 2-3 stones per cluster
+            for (let s = 0; s < stonesInCluster; s++) {
+              const stoneSeed = seed + c * 31 + s * 17;
+              const offsetAng = seededRand(stoneSeed, 15) * Math.PI * 2;
+              const offsetDist = s === 0 ? 0 : 0.08 + seededRand(stoneSeed, 16) * 0.14;
+              const rx = cx + Math.cos(offsetAng) * offsetDist;
+              const rz = cz + Math.sin(offsetAng) * offsetDist;
+              const ry = this.sampleElevationAtWorld(rx, rz);
+
+              // First stone in cluster is slightly larger boulder, companion stones are smaller fieldstones
+              const sizeMult = s === 0 ? 1.15 : 0.65 + seededRand(stoneSeed, 17) * 0.45;
+              const cHex = rockPalette[Math.floor(seededRand(stoneSeed, 18) * rockPalette.length)];
+              rockPlacements.push({
+                x: rx,
+                y: ry + 0.015 * sizeMult,
+                z: rz,
+                rotX: (seededRand(stoneSeed, 19) - 0.5) * 0.55,
+                rotY: seededRand(stoneSeed, 20) * Math.PI * 2,
+                rotZ: (seededRand(stoneSeed, 21) - 0.5) * 0.55,
+                sx: (0.85 + seededRand(stoneSeed, 22) * 0.65) * sizeMult,
+                sy: (0.48 + seededRand(stoneSeed, 23) * 0.34) * sizeMult,
+                sz: (0.85 + seededRand(stoneSeed, 24) * 0.65) * sizeMult,
+                color: new THREE.Color(cHex),
+              });
+            }
+          }
+        }
+      }
+    }
+
+    if (rockPlacements.length > 0) {
+      const rockGeo = new THREE.DodecahedronGeometry(0.085, 0);
+      const rockMesh = new THREE.InstancedMesh(
+        rockGeo,
+        getBattleHillRockMaterial(),
+        rockPlacements.length
+      );
+      rockMesh.name = 'BattleHillRocksInstanced';
+      rockMesh.castShadow = true;
+      rockMesh.receiveShadow = true;
+      rockMesh.userData = {
+        isHillRocks: true,
+        rockCount: rockPlacements.length,
+      };
+
+      const dummy = new THREE.Object3D();
+      for (let i = 0; i < rockPlacements.length; i++) {
+        const r = rockPlacements[i];
+        dummy.position.set(r.x, r.y, r.z);
+        dummy.rotation.set(r.rotX, r.rotY, r.rotZ);
+        dummy.scale.set(r.sx, r.sy, r.sz);
+        dummy.updateMatrix();
+        rockMesh.setMatrixAt(i, dummy.matrix);
+        rockMesh.setColorAt(i, r.color);
+      }
+      rockMesh.instanceMatrix.needsUpdate = true;
+      if (rockMesh.instanceColor) rockMesh.instanceColor.needsUpdate = true;
+
+      this.terrainPropsGroup.add(rockMesh);
+      this.hillRockInstancedCount = rockPlacements.length;
+    }
   }
 
   public setGridVisible(visible: boolean): void {
@@ -2449,18 +2632,18 @@ float hillTerrainNoise(vec2 p) {
         if (terrain === TerrainType.WATER) continue;
 
         const worldPos = this.hexToWorld(x, y);
-        const elev = this.getHexElevation(x, y);
         const tileSeed = ((x * 73856093) ^ (y * 19349663)) >>> 0;
 
-        // 2 to 4 grass clumps per eligible hex tile placed near edges/corners so center remains readable (doubled frequency)
-        const clumpCount = 2 + (tileSeed % 3);
+        // 2 to 4 grass clumps per regular hex tile (avg 3); swamp tiles get 2x as many (4 to 8, avg 6)
+        const baseClumpCount = 2 + (tileSeed % 3);
+        const clumpCount = terrain === TerrainType.SWAMP ? baseClumpCount * 2 : baseClumpCount;
         for (let i = 0; i < clumpCount; i++) {
           const subSeed = (tileSeed + i * 179) >>> 0;
           const angle = (seededRand(subSeed) * Math.PI * 2);
           const dist = this.hexRadius * (0.38 + seededRand(subSeed + 1) * 0.40);
           const gx = worldPos.x + Math.cos(angle) * dist;
           const gz = worldPos.z + Math.sin(angle) * dist;
-          const gy = worldPos.y + elev;
+          const gy = this.sampleElevationAtWorld(gx, gz);
           const scale = 0.85 + seededRand(subSeed + 2) * 0.35;
           const rotY = seededRand(subSeed + 3) * Math.PI * 2;
           const modelType: GrassModelType = ((subSeed + i) % 3) as GrassModelType;
@@ -3714,6 +3897,7 @@ float hillTerrainNoise(vec2 p) {
       }
     }
     this.clearForestTrees();
+    this.clearTerrainProps();
     this.clearOuterDecorations();
     this.grassSystem.dispose();
     this.blowingLeavesSystem.dispose();

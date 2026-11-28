@@ -82,6 +82,8 @@ export class OverviewHud2D {
   private fpsTracker: FpsDisplayTracker = new FpsDisplayTracker(5000);
 
   private campaign?: OverviewCampaign;
+  private isMerchantsTurn: boolean = false;
+  private viewportWidth: number = 1920;
   private onEndTurn?: () => void;
   private readonly settings: BattleSettings;
   private boundEscapeHandler?: (e: KeyboardEvent) => void;
@@ -165,7 +167,10 @@ export class OverviewHud2D {
       145,
       44,
       () => {
-        const player = this.campaign?.getPlayer('player');
+        if (this.isMerchantsTurn || !this.campaign?.hasMerchantInPlayerRegion('player')) {
+          return;
+        }
+        const player = this.campaign.getPlayer('player');
         if (player) {
           this.merchantPanel.show(player);
         }
@@ -487,6 +492,22 @@ export class OverviewHud2D {
     this.moveHintBanner.visible = active;
   }
 
+  public setMerchantsTurnActive(active: boolean): void {
+    this.isMerchantsTurn = active;
+    if (active) {
+      this.moveHintBanner.visible = false;
+      this.merchantPanel.hide();
+      this.settlementPanel.hide();
+    }
+    this.endTurnButton.setEnabled(!active);
+    this.manageSettlementButton.setEnabled(!active);
+    this.factionButton.setEnabled(!active);
+    this.selectionPanel.moveButton.setEnabled(!active);
+    this.selectionPanel.manageButton.setEnabled(!active);
+    const hasTrader = Boolean(this.campaign?.hasMerchantInPlayerRegion('player'));
+    this.merchantButton.setEnabled(!active && hasTrader);
+  }
+
   public isPointOverHud(stageCoords: Coords): boolean {
     if (stageCoords.y <= 64) return true;
     if (this.selectionPanel.containsStagePoint(stageCoords)) return true;
@@ -532,6 +553,35 @@ export class OverviewHud2D {
     this.refresh();
   }
 
+  public getTopBarWidth(): number {
+    return this.viewportWidth;
+  }
+
+  /**
+   * Adapts the global map HUD container & top bar to cover wide-screen displays fully.
+   */
+  public resize(viewportWidth: number, viewportHeight: number): void {
+    const w = Math.max(1920, Math.ceil(viewportWidth));
+    const h = Math.max(1080, Math.ceil(viewportHeight));
+    this.viewportWidth = w;
+
+    this.topBarBg
+      .clear()
+      .rect(0, 0, w, 62)
+      .fill({ color: 0x0f151e, alpha: 0.92 })
+      .stroke({ width: 1.5, color: 0xd4af37, alpha: 0.85 });
+
+    const rightShift = w - 1920;
+    this.factionButton.container.position.set(1070 + rightShift, 9);
+    this.manageSettlementButton.container.position.set(1230 + rightShift, 9);
+    this.merchantButton.container.position.set(1390 + rightShift, 9);
+    this.endTurnButton.container.position.set(1550 + rightShift, 9);
+    this.menuButton.container.position.set(1730 + rightShift, 9);
+
+    this.victoryBanner.position.set((w - 620) / 2, (h - 160) / 2);
+    this.moveHintBanner.position.set(w / 2 - 225, 118);
+  }
+
   public refresh(): void {
     if (!this.campaign) return;
     const player = this.campaign.getPlayer('player');
@@ -548,6 +598,13 @@ export class OverviewHud2D {
     this.resourceBadges.lumber.setValue(r?.lumber ?? 0, deltas.lumber);
     this.resourceBadges.stone.setValue(r?.stone ?? 0, deltas.stone);
     this.resourceBadges.iron.setValue(r?.iron ?? 0, deltas.iron);
+
+    // Merchant trading requires a merchant to be present in a player-controlled region
+    const hasTraderInPlayerRegion = this.campaign.hasMerchantInPlayerRegion('player');
+    this.merchantButton.setEnabled(!this.isMerchantsTurn && hasTraderInPlayerRegion);
+    if (!hasTraderInPlayerRegion && this.merchantPanel.isVisible()) {
+      this.merchantPanel.hide();
+    }
 
     this.victoryBanner.visible = this.campaign.finished;
     if (this.campaign.finished) {

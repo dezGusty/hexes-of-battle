@@ -26,11 +26,14 @@ import { setActiveUISoundSystem } from "../battle/ui-sounds";
 import { WeatherType } from "../ui/weather-dropdown";
 
 export interface BattleHud2DEvents {
+  onRotateLeft?: () => void;
+  onRotateRight?: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onZoomSliderUpdate: (value: number) => void;
   onAltitudeUp?: () => void;
   onAltitudeDown?: () => void;
+  onResetCamera?: () => void;
   onNextTurn: () => void;
   onNextUnit: () => void;
   onReset: () => void;
@@ -206,14 +209,34 @@ export class BattleHud2D {
   public resize(width: number, height: number): void {
     if (width > 0) this.screenWidth = width;
     if (height > 0) this.screenHeight = height;
+    const scaleX = this.screenWidth / UnitStatsPanel.NATIVE_WIDTH;
+    const scaleY = this.screenHeight / UnitStatsPanel.NATIVE_HEIGHT;
+    const minScale = Math.min(scaleX, scaleY) || 1;
+    const stageW = this.screenWidth / minScale;
+    const stageH = this.screenHeight / minScale;
+
+    const topLayout = this.topSidePanel?.centerInViewport(stageW);
+    if (topLayout) {
+      const camLayout = this.commonControls?.layoutCameraControls(
+        topLayout.rightX,
+        topLayout.bottomY
+      );
+      if (this.fpsText && camLayout) {
+        this.fpsText.x = camLayout.buttonRightX + 14;
+        this.fpsText.y = 4;
+      }
+      if (this.versionText) {
+        this.versionText.x = Math.round((topLayout.x + topLayout.rightX) / 2);
+        this.versionText.y = Math.round(topLayout.bottomY + 4);
+      }
+    } else if (this.versionText) {
+      this.versionText.x = Math.round(stageW / 2);
+      this.versionText.y = 69;
+    }
+
     if (this.unitStats) {
       this.unitStats.layoutForScreenSize(this.screenWidth, this.screenHeight);
     } else if (this.commonControls && typeof this.commonControls.setPanelOrigin === 'function') {
-      const scaleX = this.screenWidth / UnitStatsPanel.NATIVE_WIDTH;
-      const scaleY = this.screenHeight / UnitStatsPanel.NATIVE_HEIGHT;
-      const minScale = Math.min(scaleX, scaleY) || 1;
-      const stageW = this.screenWidth / minScale;
-      const stageH = this.screenHeight / minScale;
       this.commonControls.setPanelOrigin(
         Math.round((stageW - 1840) / 2),
         Math.round(stageH - 140 - UnitStatsPanel.BOTTOM_MARGIN)
@@ -523,6 +546,12 @@ export class BattleHud2D {
       }
     });
 
+    if (events.onRotateLeft) {
+      this.commonControls.rotateLeftButton?.onPress.connect(() => events.onRotateLeft!());
+    }
+    if (events.onRotateRight) {
+      this.commonControls.rotateRightButton?.onPress.connect(() => events.onRotateRight!());
+    }
     this.commonControls.zoomInButton?.onPress.connect(() => events.onZoomIn());
     this.commonControls.zoomOutButton?.onPress.connect(() => events.onZoomOut());
     this.commonControls.zoomSlider?.onUpdate.connect((val) => events.onZoomSliderUpdate(val));
@@ -531,6 +560,14 @@ export class BattleHud2D {
     }
     if (events.onAltitudeDown) {
       this.commonControls.altitudeDownButton?.onPress.connect(() => events.onAltitudeDown!());
+    }
+    if (events.onResetCamera) {
+      this.commonControls.resetCameraButton?.onPress.connect(() => {
+        if (this.commonControls.zoomSlider) {
+          this.commonControls.zoomSlider.value = 100;
+        }
+        events.onResetCamera!();
+      });
     }
 
     this.commonControls.nextTurnButton?.onPress.connect(() => events.onNextTurn());
@@ -561,18 +598,20 @@ export class BattleHud2D {
   }
 
   private initializeFpsIndicator(): void {
+    const fpsFontSize = (this.settings.debug.fpsFontSize || 14) * 2;
     this.fpsText = new BitmapText({
-      text: 'FPS: 0',
+      text: 'FPS\n0\n(0)',
       style: {
         fontFamily: this.settings.debug.fpsFontFamily || 'GustysSerpents',
-        fontSize: this.settings.debug.fpsFontSize || 14,
-        align: 'left',
+        fontSize: fpsFontSize,
+        align: 'center',
       },
     });
-    this.fpsText.x = this.settings.debug.fpsPosition?.x ?? 136;
-    this.fpsText.y = this.settings.debug.fpsPosition?.y ?? 2;
+    this.fpsText.x = 1836;
+    this.fpsText.y = 4;
     this.fpsText.alpha = this.settings.debug.fpsAlpha ?? 0.7;
     this.fpsText.visible = this.settings.debug.showFps;
+    this.fpsText.eventMode = 'none';
     this.uiRenderGroup.addChild(this.fpsText);
 
     this.versionText = new BitmapText({
@@ -580,19 +619,19 @@ export class BattleHud2D {
       style: {
         fontFamily: this.settings.debug.fpsFontFamily || 'GustysSerpents',
         fontSize: this.settings.debug.fpsFontSize || 14,
-        align: 'right',
+        align: 'center',
       },
     });
     if (this.versionText.anchor) {
       if (typeof this.versionText.anchor.set === 'function') {
-        this.versionText.anchor.set(1, 0);
+        this.versionText.anchor.set(0.5, 0);
       } else {
-        (this.versionText.anchor as any).x = 1;
+        (this.versionText.anchor as any).x = 0.5;
         (this.versionText.anchor as any).y = 0;
       }
     }
-    this.versionText.x = 1905;
-    this.versionText.y = 8;
+    this.versionText.x = 960;
+    this.versionText.y = 69;
     this.versionText.alpha = this.settings.debug.fpsAlpha ?? 0.7;
     this.versionText.visible = this.settings.debug.showFps;
     this.versionText.eventMode = 'none';
@@ -1044,8 +1083,8 @@ export class BattleHud2D {
       return true;
     }
 
-    // Zoom and altitude controls on top right
-    if (stageX >= 1370 && stageX <= 1665 && stageY >= 15 && stageY <= 65) {
+    // Camera dropdown toggle button & collapsible camera controls panel
+    if (this.commonControls?.containsCameraControlPoint(stageX, stageY)) {
       return true;
     }
 
@@ -1071,7 +1110,8 @@ export class BattleHud2D {
     this.turnChangeDisplay.update(deltaMS * animMultiplier);
     this.updateTargetAcquirementHint();
     if (this.fpsText && fps !== undefined) {
-      this.fpsText.text = this.fpsTracker.record(fps, deltaMS).text;
+      const rec = this.fpsTracker.record(fps, deltaMS);
+      this.fpsText.text = `FPS\n${rec.current}\n(${rec.average})`;
       this.fpsText.visible = this.settings.debug.showFps;
     }
     if (this.versionText) {

@@ -402,6 +402,55 @@ describe('Configurable Fixed Retreat Points & Animated Flags', () => {
       // Stronger wind creates higher billow/ripple wave displacement
       expect(tipZStrong).toBeGreaterThan(tipZGentle);
     });
+
+    it('should droop heavily at low wind ("1" / "|\\") and extend fully horizontally ("|-") at or above strong wind threshold', async () => {
+      const { getWindThresholds } = await import('../render3d/decorations/wind-system');
+      const { strongStrengthThreshold } = getWindThresholds();
+
+      const flag = createRetreatFlagMesh(0, 3, 3);
+      const cloth = flag.getObjectByName('Cloth') as THREE.Mesh;
+      const geo = cloth.geometry as THREE.BufferGeometry;
+      const posAttr = geo.attributes.position as THREE.BufferAttribute;
+      const orig = cloth.userData.originalPositions as Float32Array;
+      const length = cloth.userData.length as number;
+
+      // Find top-fly corner vertex (ox === length, oy === +height/2)
+      let topFlyIdx = -1;
+      for (let i = 0; i < posAttr.count; i++) {
+        if (orig[i * 3] > length * 0.99 && orig[i * 3 + 1] > 0.14) {
+          topFlyIdx = i;
+          break;
+        }
+      }
+      expect(topFlyIdx).toBeGreaterThanOrEqual(0);
+      const origTopY = orig[topFlyIdx * 3 + 1];
+
+      // 1. Very low wind (0.15): hangs almost vertically like "1"
+      updateRetreatFlagWind(cloth, 1.0, 0.15, 0);
+      const calmX = posAttr.getX(topFlyIdx);
+      const calmY = posAttr.getY(topFlyIdx);
+      expect(calmX).toBeLessThan(length * 0.25);
+      expect(origTopY - calmY).toBeGreaterThan(length * 0.9);
+
+      // 2. Low wind (0.5): hangs steeply like "|\\"
+      updateRetreatFlagWind(cloth, 1.0, 0.5, 0);
+      const lowX = posAttr.getX(topFlyIdx);
+      const lowY = posAttr.getY(topFlyIdx);
+      expect(lowX).toBeGreaterThan(calmX);
+      expect(lowX).toBeLessThan(length * 0.55);
+      expect(origTopY - lowY).toBeGreaterThan(length * 0.75);
+
+      // 3. At strong wind threshold: fully extended horizontally like "|-"
+      updateRetreatFlagWind(cloth, 1.0, strongStrengthThreshold, 0);
+      const strongX = posAttr.getX(topFlyIdx);
+      const strongY = posAttr.getY(topFlyIdx);
+      expect(strongX).toBeCloseTo(length, 3);
+      expect(Math.abs(strongY - origTopY)).toBeLessThan(0.02);
+
+      // 4. Above strong wind threshold: remains fully extended horizontally
+      updateRetreatFlagWind(cloth, 1.0, strongStrengthThreshold + 0.35, 0);
+      expect(posAttr.getX(topFlyIdx)).toBeCloseTo(length, 3);
+    });
   });
 
   describe('5. Post-Battle Screen & Unit Losses Recording', () => {

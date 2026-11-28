@@ -478,6 +478,11 @@ describe("BattleMenuPanel 2-Column Layout & Scene Inspector Toggle", () => {
     expect(menu.tabButtons.audio!.position.y).toBeGreaterThan(menu.tabButtons.graphics!.position.y);
     expect(menu.tabButtons.debug!.position.y).toBeGreaterThan(menu.tabButtons.audio!.position.y);
 
+    // Verify Close button is aligned with the left-side menu category tabs
+    expect(menu.closeButton.position.x).toBe(menu.tabButtons.general!.position.x);
+    expect(menu.closeButton.width).toBe(menu.tabButtons.general!.width);
+    expect(menu.closeButton.position.y).toBeGreaterThan(menu.tabButtons.debug!.position.y);
+
     // Verify switching tabs updates container visibility
     menu.selectTab("graphics");
     expect(menu.tabContainers.general.visible).toBe(false);

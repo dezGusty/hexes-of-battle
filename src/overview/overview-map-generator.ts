@@ -5,6 +5,7 @@ import { CreatureType } from '../battle/creature';
 import {
   ArmySquad,
   createEmptyResourcePool,
+  DEFAULT_MERCHANT_MOVEMENT_POINTS,
   DEFAULT_NEUTRAL_FACTION,
   GlobalConfig,
   GlobalPlayerConfig,
@@ -13,6 +14,7 @@ import {
   OverviewArmy,
   OverviewCampaignConfig,
   OverviewHex,
+  OverviewMerchant,
   OverviewPlayer,
   OverviewTerrainType,
   RegionNamesConfig,
@@ -136,6 +138,8 @@ export interface GeneratedOverviewMap {
   players: OverviewPlayer[];
   neutralFaction?: NeutralFactionConfig;
   armies: OverviewArmy[];
+  merchants?: OverviewMerchant[];
+  merchantMovementPoints?: number;
 }
 
 function coordKey(c: Coords): string {
@@ -1142,6 +1146,55 @@ export function createStarterOverviewMap(
         isGarrison: true,
       };
     });
+
+  const rawMerchantMP =
+    globalConfig?.merchantMovementPoints ?? globalConfig?.merchant_movement_points;
+  const merchantMovePoints =
+    typeof rawMerchantMP === 'number' && Number.isFinite(rawMerchantMP) && rawMerchantMP >= 1
+      ? Math.floor(rawMerchantMP)
+      : DEFAULT_MERCHANT_MOVEMENT_POINTS;
+  generated.merchantMovementPoints = merchantMovePoints;
+
+  // Basic 4-region setup: start with 2 merchants — one in the player's region,
+  // and one in the diagonally opposed region.
+  const playerRegion = generated.regions.find(
+    (r) => r.ownerPlayerId === 'player' && Boolean(r.settlementCoords)
+  );
+  let oppositeRegion: RegionState | undefined;
+  if (playerRegion) {
+    let bestDistSq = -1;
+    for (const r of generated.regions) {
+      if (r.id === playerRegion.id || !r.settlementCoords) continue;
+      const dx = r.gridCoords.x - playerRegion.gridCoords.x;
+      const dy = r.gridCoords.y - playerRegion.gridCoords.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq > bestDistSq) {
+        bestDistSq = distSq;
+        oppositeRegion = r;
+      }
+    }
+  }
+
+  const initialMerchants: OverviewMerchant[] = [];
+  if (playerRegion?.settlementCoords) {
+    initialMerchants.push({
+      id: 'merchant_0',
+      coords: { ...playerRegion.settlementCoords },
+      previousCoords: null,
+      movementPoints: merchantMovePoints,
+      maxMovementPoints: merchantMovePoints,
+    });
+  }
+  if (oppositeRegion?.settlementCoords) {
+    initialMerchants.push({
+      id: 'merchant_1',
+      coords: { ...oppositeRegion.settlementCoords },
+      previousCoords: null,
+      movementPoints: merchantMovePoints,
+      maxMovementPoints: merchantMovePoints,
+    });
+  }
+  generated.merchants = initialMerchants;
 
   return generated;
 }

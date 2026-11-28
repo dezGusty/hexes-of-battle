@@ -109,6 +109,10 @@ export class BattleView3D {
 
     this.sceneManager = new ThreeSceneManager(container, sharedRendererHost, {
       internalResolutionScaling: this.settings.internalResolutionScaling,
+      // Tilt camera up by 2 clicks (-0.1 each), zoom in by 1 click (-2.0), and shift slightly south (+Z, same as 's')
+      initialPitch: Math.PI * 0.32 - 0.2,
+      initialDistance: 16.0,
+      initialTarget: { x: 0, y: 0, z: 1.5 },
     });
     this.sceneManager.setSkyboxTheme(this.battle.getMajorTerrainType());
     this.sceneManager.setWeather(this.settings.weather ?? WeatherType.NONE);

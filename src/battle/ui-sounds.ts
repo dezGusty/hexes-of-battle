@@ -41,6 +41,7 @@ const defaultHudConfig: any = tryLoadPublicJsonFromDisk('public/hud.json') ?? {
     army_issue_attack: ['army_issue_attack.ogg'],
     army_select_own: ['army_select_own.ogg'],
     army_select_enemy: ['army_select_enemy.ogg'],
+    merchant_movement: ['merchant_horse_steps.ogg'],
   },
   unitMovementSounds: {
     peasant: 'infantry_sounds',
@@ -99,6 +100,7 @@ const defaultSoundsConfig: any = tryLoadPublicJsonFromDisk('public/sounds.json')
     army_issue_attack: ['army_issue_attack.ogg'],
     army_select_own: ['army_select_own.ogg'],
     army_select_enemy: ['army_select_enemy.ogg'],
+    merchant_movement: ['merchant_horse_steps.ogg'],
   },
   unitMovementSounds: {
     peasant: 'infantry_sounds',
@@ -151,6 +153,7 @@ const defaultSoundsConfig: any = tryLoadPublicJsonFromDisk('public/sounds.json')
     ARMY_ISSUE_ATTACK: 'army_issue_attack',
     ARMY_SELECT_OWN: 'army_select_own',
     ARMY_SELECT_ENEMY: 'army_select_enemy',
+    MERCHANT_MOVE: 'merchant_movement',
     BATTLE_MUSIC: 'track_dark_whispers',
   },
   ui: {
@@ -179,6 +182,7 @@ export enum SoundType {
   ARMY_ISSUE_ATTACK = 'ARMY_ISSUE_ATTACK',
   ARMY_SELECT_OWN = 'ARMY_SELECT_OWN',
   ARMY_SELECT_ENEMY = 'ARMY_SELECT_ENEMY',
+  MERCHANT_MOVE = 'MERCHANT_MOVE',
   BATTLE_MUSIC = 'BATTLE_MUSIC',
   UI_HOVER = 'UI_HOVER',
   UI_CLICK = 'UI_CLICK',
@@ -459,6 +463,7 @@ export function getDefaultSoundEventsFromJson(): Partial<Record<SoundType, strin
     ARMY_ISSUE_ATTACK: 'army_issue_attack',
     ARMY_SELECT_OWN: 'army_select_own',
     ARMY_SELECT_ENEMY: 'army_select_enemy',
+    MERCHANT_MOVE: 'merchant_movement',
     BATTLE_MUSIC: 'track_dark_whispers',
     ...((defaultHudConfig as any)?.soundEvents ?? {}),
     ...((defaultSoundsConfig as any)?.events ?? {}),

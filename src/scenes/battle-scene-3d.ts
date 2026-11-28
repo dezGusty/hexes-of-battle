@@ -188,11 +188,14 @@ export class BattleScene3D implements Scene {
     this.container.addChild(this.hud.container);
 
     this.hud.initialize({
+      onRotateLeft: () => this.view.sceneManager.rotateCamera(-0.25),
+      onRotateRight: () => this.view.sceneManager.rotateCamera(0.25),
       onZoomIn: () => this.view.sceneManager.zoomCamera(-2),
       onZoomOut: () => this.view.sceneManager.zoomCamera(2),
       onZoomSliderUpdate: (val) => this.view.setZoomLevel(val / 100),
       onAltitudeUp: () => this.view.sceneManager.rotateCamera(0, -0.1),
       onAltitudeDown: () => this.view.sceneManager.rotateCamera(0, 0.1),
+      onResetCamera: () => this.view.sceneManager.resetCamera(),
       onNextTurn: () => this.battle.nextTurn(),
       onNextUnit: () => this.battle.selectNextUnitAndGetIndex(),
       onReset: () => this.resetBattle(),

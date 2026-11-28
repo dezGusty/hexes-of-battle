@@ -49,7 +49,7 @@ export function createOverviewWindFlag(
   clothPivot.position.set(0, poleHeight - flagHeight * 0.55, 0);
   clothPivot.userData.isOverviewFlagPivot = true;
 
-  const clothGeo = new THREE.PlaneGeometry(flagWidth, flagHeight, 6, 2);
+  const clothGeo = new THREE.PlaneGeometry(flagWidth, flagHeight, 12, 8);
   clothGeo.translate(flagWidth * 0.5, 0, 0);
   const basePositions = Float32Array.from(
     clothGeo.attributes.position.array as Float32Array

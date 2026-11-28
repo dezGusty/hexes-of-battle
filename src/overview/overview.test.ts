@@ -2730,6 +2730,42 @@ describe('Overview Map Phase 4: OverviewScene3D, Battle Handoff & Campaign Victo
     expect(customCfg.playerColors?.player1).toBe('#c0392b');
     expect(customCfg.player1Banner).toBe('banner5.png');
 
+    // Verify symmetrical deployment next to retreat hexes (x=0 and x=mapWidth-1),
+    // spilling inward by one column when a column is full
+    const testMapWidth = 10;
+    const testMapHeight = 7; // rows = 5 (y = 1..5)
+    const manySquadsAttacker = {
+      ...playerArmy,
+      squads: Array.from({ length: 7 }, (_, i) => ({
+        id: `att-${i}`,
+        creatureType: playerArmy.squads[0].creatureType,
+        count: 1,
+        hpPercent: 100,
+      })),
+    };
+    const manySquadsDefender = {
+      ...neutralArmy,
+      squads: Array.from({ length: 7 }, (_, i) => ({
+        id: `def-${i}`,
+        creatureType: neutralArmy.squads[0].creatureType,
+        count: 1,
+        hpPercent: 100,
+      })),
+    };
+    const symCfg = campaign.buildBattleConfigForEngagement(
+      manySquadsAttacker,
+      manySquadsDefender,
+      neutralRegion,
+      repo,
+      { mapWidth: testMapWidth, mapHeight: testMapHeight }
+    );
+    const p1Creatures = symCfg.creatures.filter((c) => c.armyAlignment === 0);
+    const p2Creatures = symCfg.creatures.filter((c) => c.armyAlignment === 1);
+    expect(p1Creatures.slice(0, 5).map((c) => c.position.x)).toEqual([1, 1, 1, 1, 1]);
+    expect(p1Creatures.slice(5, 7).map((c) => c.position.x)).toEqual([2, 2]);
+    expect(p2Creatures.slice(0, 5).map((c) => c.position.x)).toEqual([8, 8, 8, 8, 8]);
+    expect(p2Creatures.slice(5, 7).map((c) => c.position.x)).toEqual([7, 7]);
+
     hud.destroy();
   });
 
@@ -2846,5 +2882,553 @@ describe('Overview Map Phase 4: OverviewScene3D, Battle Handoff & Campaign Victo
     expect(activeArmy.coords).toEqual({ x: destX, y: destY });
 
     await scene.exit();
+  });
+
+  it('extends overview terrain heightfield and fog-of-war clouds outwards, and uses day-top / starry-night-bottom skybox on OverviewView3D', () => {
+    const campaign = new OverviewCampaign(createStarterOverviewMap(321345));
+    const mockHost: any = {
+      canvas: {
+        width: 800,
+        height: 600,
+        style: {},
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+      },
+      renderer: {
+        setSize: () => {},
+        setPixelRatio: () => {},
+        setClearColor: () => {},
+        render: () => {},
+        dispose: () => {},
+      },
+      attachTo: () => {},
+      detachFrom: () => {},
+    };
+    const mockContainer: any = {
+      clientWidth: 800,
+      clientHeight: 600,
+      appendChild: () => {},
+      removeChild: () => {},
+    };
+
+    const view = new OverviewView3D(mockContainer, campaign, {}, mockHost);
+
+    // 1. Skybox is visible with day-top / starry-night-bottom texture
+    const skybox = view.sceneManager.getSkyboxMesh();
+    expect(skybox.visible).toBe(true);
+    expect(skybox.userData.isOverviewDayStarrySkybox).toBe(true);
+    const skyTex = (skybox.material as THREE.MeshBasicMaterial).map as THREE.DataTexture;
+    expect(skyTex).toBeTruthy();
+    const { width, height, data } = skyTex.image as {
+      width: number;
+      height: number;
+      data: Uint8Array;
+    };
+    // Upper hemisphere (top row, zenith) should be bright daytime blue
+    const topIdx = ((height - 2) * width + Math.floor(width / 2)) * 4;
+    expect(data[topIdx + 2]).toBeGreaterThan(140);
+    expect(data[topIdx + 2]).toBeGreaterThan(data[topIdx]);
+    // Lower hemisphere (nadir region) should be dark starry night sky with bright star pixels
+    let darkNightPixels = 0;
+    let brightStarPixels = 0;
+    for (let y = 2; y < Math.floor(height * 0.35); y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        const lum = data[i] + data[i + 1] + data[i + 2];
+        if (lum < 110) darkNightPixels++;
+        if (lum > 380) brightStarPixels++;
+      }
+    }
+    expect(darkNightPixels).toBeGreaterThan(width * 20);
+    expect(brightStarPixels).toBeGreaterThan(50);
+
+    // 2. Terrain heightfield extends 1-2 hexes past playable map edges
+    const terrainMesh = view.board.getTerrainMesh()!;
+    terrainMesh.geometry.computeBoundingBox();
+    const bbox = terrainMesh.geometry.boundingBox!;
+    const minHexCenter = view.board.hexToWorld(0, 0);
+    const maxHexCenter = view.board.hexToWorld(
+      campaign.hexes.length - 1,
+      campaign.hexes[0].length - 1
+    );
+    const hexWidth = view.board.hexRadius * Math.sqrt(3);
+    const hexRowStep = view.board.hexRadius * 1.5;
+
+    expect(minHexCenter.x - bbox.min.x).toBeGreaterThan(hexWidth * 1.5);
+    expect(bbox.max.x - maxHexCenter.x).toBeGreaterThan(hexWidth * 1.5);
+    expect(minHexCenter.z - bbox.min.z).toBeGreaterThan(hexRowStep * 1.5);
+    expect(bbox.max.z - maxHexCenter.z).toBeGreaterThan(hexRowStep * 1.5);
+
+    // 3. Fog-of-war cloud planes extend far outside the playable map area
+    const fogMats = view.board.getFogLayerMaterials();
+    expect(fogMats.length).toBe(3);
+    const mapSpanX = maxHexCenter.x - minHexCenter.x;
+    const fogSpanX = fogMats[0].uniforms.uMapSize.value.x;
+    expect(fogSpanX).toBeGreaterThan(mapSpanX + view.board.hexRadius * 20);
+
+    view.destroy();
+  });
+
+  it('evolves global map wind randomly: direction changes every 15-60 s independent of turns, and intensity varies', async () => {
+    const campaign = new OverviewCampaign(createStarterOverviewMap(321345));
+    const board = new OverviewBoard3D(campaign);
+    let seed = 7;
+    board.windRandom = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    const { getWindThresholds } = await import('../render3d/decorations/wind-system');
+    const maxStrength = getWindThresholds().strongStrengthThreshold + 0.45;
+
+    // Run 10 minutes of simulated time at 100 ms steps
+    const baseAngles: number[] = [];
+    let lastTarget = (board as any).windTargetAngleRad as number;
+    const changeTimes: number[] = [];
+    let minS = Infinity;
+    let maxS = -Infinity;
+    for (let step = 1; step <= 6000; step++) {
+      board.update(100);
+      const t = step * 0.1;
+      const target = (board as any).windTargetAngleRad as number;
+      if (target !== lastTarget) {
+        changeTimes.push(t);
+        lastTarget = target;
+      }
+      const s = board.getWindState().strength;
+      minS = Math.min(minS, s);
+      maxS = Math.max(maxS, s);
+      expect(s).toBeGreaterThanOrEqual(0);
+      expect(s).toBeLessThanOrEqual(maxStrength + 0.1);
+      baseAngles.push(board.getWindState().angleRad);
+    }
+
+    // Direction changes at intervals within [15, 60] s (first one within 60 s)
+    expect(changeTimes.length).toBeGreaterThanOrEqual(8);
+    expect(changeTimes[0]).toBeLessThanOrEqual(60.2);
+    for (let i = 1; i < changeTimes.length; i++) {
+      const gap = changeTimes[i] - changeTimes[i - 1];
+      expect(gap).toBeGreaterThanOrEqual(14.9);
+      expect(gap).toBeLessThanOrEqual(60.2);
+    }
+
+    // Intensity evolves over a wide range (calm lulls and strong wind)
+    expect(maxS - minS).toBeGreaterThan(1.0);
+    // Direction actually drifted
+    expect(Math.max(...baseAngles) - Math.min(...baseAngles)).toBeGreaterThan(0.8);
+
+    board.dispose();
+  });
+
+  it('gives global map flags realistic weight: drooping at low wind ("1" / "|\\") and extending fully ("|-") at strong wind threshold+', async () => {
+    const { getWindThresholds } = await import('../render3d/decorations/wind-system');
+    const { strongStrengthThreshold } = getWindThresholds();
+
+    const campaign = new OverviewCampaign(createStarterOverviewMap(321345));
+    const board = new OverviewBoard3D(campaign);
+    expect(board.getAnimatedFlagCount()).toBeGreaterThan(0);
+
+    const cloth = (board as any).animatedFlagCloths[0] as THREE.Mesh;
+    const posAttr = cloth.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const basePositions = cloth.userData.basePositions as Float32Array;
+    const flagWidth = cloth.userData.flagWidth as number;
+    const flagHeight = cloth.userData.flagHeight as number;
+
+    // Locate top-fly corner vertex
+    let topFlyIdx = -1;
+    for (let i = 0; i < posAttr.count; i++) {
+      if (
+        basePositions[i * 3] > flagWidth * 0.99 &&
+        basePositions[i * 3 + 1] > flagHeight * 0.45
+      ) {
+        topFlyIdx = i;
+        break;
+      }
+    }
+    expect(topFlyIdx).toBeGreaterThanOrEqual(0);
+    const origTopY = basePositions[topFlyIdx * 3 + 1];
+
+    // 1. Calm wind (0.15): hangs nearly vertically like "1"
+    board.updateFlagWindMeshes(0.15);
+    const calmX = posAttr.getX(topFlyIdx);
+    const calmY = posAttr.getY(topFlyIdx);
+    expect(calmX).toBeLessThan(flagWidth * 0.25);
+    expect(origTopY - calmY).toBeGreaterThan(flagWidth * 0.9);
+
+    // 2. Low wind (~27% of span toward strong threshold): hangs steeply like "|\\"
+    const lowWindStrength = 0.15 + (strongStrengthThreshold - 0.15) * 0.27;
+    board.updateFlagWindMeshes(lowWindStrength);
+    const lowX = posAttr.getX(topFlyIdx);
+    const lowY = posAttr.getY(topFlyIdx);
+    expect(lowX).toBeGreaterThan(calmX);
+    expect(lowX).toBeLessThan(flagWidth * 0.55);
+    expect(origTopY - lowY).toBeGreaterThan(flagWidth * 0.75);
+
+    // 3. Strong wind threshold: fully extended horizontally like "|-"
+    board.updateFlagWindMeshes(strongStrengthThreshold);
+    expect(posAttr.getX(topFlyIdx)).toBeCloseTo(flagWidth, 3);
+    expect(Math.abs(posAttr.getY(topFlyIdx) - origTopY)).toBeLessThan(0.02);
+
+    // 4. Above strong wind threshold: remains fully extended horizontally
+    board.updateFlagWindMeshes(strongStrengthThreshold + 0.35);
+    expect(posAttr.getX(topFlyIdx)).toBeCloseTo(flagWidth, 3);
+
+    board.dispose();
+  });
+
+  it('supports touch pinch-to-zoom (in and out) on OverviewView3D without triggering hex clicks', () => {
+    const campaign = new OverviewCampaign(createStarterOverviewMap(321345));
+    const windowListeners = new Map<string, Set<(...args: any[]) => void>>();
+    const origWindow = (globalThis as any).window;
+    const mockWindow = {
+      addEventListener: (type: string, fn: (...args: any[]) => void) => {
+        if (!windowListeners.has(type)) windowListeners.set(type, new Set());
+        windowListeners.get(type)!.add(fn);
+      },
+      removeEventListener: (type: string, fn: (...args: any[]) => void) => {
+        windowListeners.get(type)?.delete(fn);
+      },
+    };
+    const emitWindow = (type: string, ev: any) => {
+      windowListeners.get(type)?.forEach((fn) => fn(ev));
+    };
+
+    const mockHost: any = {
+      canvas: {
+        width: 800,
+        height: 600,
+        style: {},
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+      },
+      renderer: {
+        setSize: () => {},
+        setPixelRatio: () => {},
+        setClearColor: () => {},
+        render: () => {},
+        dispose: () => {},
+      },
+      attachTo: () => {},
+      detachFrom: () => {},
+    };
+    const mockContainer: any = {
+      clientWidth: 800,
+      clientHeight: 600,
+      style: { touchAction: '' },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      appendChild: () => {},
+      removeChild: () => {},
+    };
+
+    (globalThis as any).window = mockWindow;
+    try {
+      let selectCalls = 0;
+      const onSelectHex = () => {
+        selectCalls++;
+      };
+      const view = new OverviewView3D(mockContainer, campaign, { onSelectHex }, mockHost);
+      expect(mockContainer.style.touchAction).toBe('none');
+
+      const initialDist = view.sceneManager.getCameraDistance();
+
+      // Place two fingers 100px apart
+      emitWindow('pointerdown', { pointerType: 'touch', pointerId: 1, clientX: 300, clientY: 300, button: 0 });
+      emitWindow('pointerdown', { pointerType: 'touch', pointerId: 2, clientX: 400, clientY: 300, button: 0 });
+
+      // Spread fingers apart to 220px -> zoom IN (camera distance decreases)
+      emitWindow('pointermove', { pointerType: 'touch', pointerId: 2, clientX: 520, clientY: 300, button: 0 });
+      const zoomedInDist = view.sceneManager.getCameraDistance();
+      expect(zoomedInDist).toBeLessThan(initialDist);
+
+      // Pinch fingers together to 80px -> zoom OUT (camera distance increases)
+      emitWindow('pointermove', { pointerType: 'touch', pointerId: 2, clientX: 380, clientY: 300, button: 0 });
+      const zoomedOutDist = view.sceneManager.getCameraDistance();
+      expect(zoomedOutDist).toBeGreaterThan(zoomedInDist);
+
+      // Lift both fingers -> should not trigger a hex click
+      emitWindow('pointerup', { pointerType: 'touch', pointerId: 1, clientX: 300, clientY: 300, button: 0 });
+      emitWindow('pointerup', { pointerType: 'touch', pointerId: 2, clientX: 380, clientY: 300, button: 0 });
+      expect(selectCalls).toBe(0);
+
+      view.destroy();
+    } finally {
+      (globalThis as any).window = origWindow;
+    }
+  });
+
+  it('spawns 2 merchants in starter 4-region map, animates 3D wagon+horse along roads simultaneously in merchants turn, locks player input, and gates Merchant button', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { createOverviewMerchantModel } = await import('../render3d/overview/overview-merchant-3d');
+
+    // 1. global_config.json configures merchantMovementPoints (default 3)
+    const globalCfg = JSON.parse(readFileSync('public/global_config.json', 'utf-8'));
+    expect(globalCfg.merchantMovementPoints).toBe(3);
+
+    // Custom config override works and default is 3
+    const customMap = createStarterOverviewMap(321345, { ...globalCfg, merchantMovementPoints: 4 });
+    expect(customMap.merchantMovementPoints).toBe(4);
+    expect(customMap.merchants?.length).toBe(2);
+    expect(customMap.merchants?.[0].maxMovementPoints).toBe(4);
+
+    // 2. Basic 4-region starter map starts with 2 merchants: player region + diagonally opposed region
+    const starterMap = createStarterOverviewMap(321345, globalCfg);
+    const campaign = new OverviewCampaign(starterMap);
+    expect(campaign.merchantMovementPoints).toBe(3);
+    expect(campaign.merchants.length).toBe(2);
+
+    const playerRegion = campaign.regions.find((r) => r.ownerPlayerId === 'player')!;
+    const oppositeRegion = campaign.regions.find(
+      (r) => r.gridCoords.x === 1 && r.gridCoords.y === 1
+    )!;
+    expect(campaign.merchants[0].coords).toEqual(playerRegion.settlementCoords);
+    expect(campaign.merchants[1].coords).toEqual(oppositeRegion.settlementCoords);
+    expect(campaign.hasMerchantInPlayerRegion('player')).toBe(true);
+
+    // 3. 3D merchant wagon + horse model has canopy, 4 spoked wheels, horse, and movement animation
+    const wagon = createOverviewMerchantModel(1);
+    const wheels: THREE.Object3D[] = [];
+    wagon.traverse((obj) => {
+      if (obj.name === 'WagonWheel') wheels.push(obj);
+    });
+    expect(wheels.length).toBe(4);
+    const wagonBody = wagon.getObjectByName('WagonBody')!;
+    const draftHorse = wagon.getObjectByName('DraftHorse')!;
+    expect(wagonBody.scale.x).toBeCloseTo(1.4, 3);
+    expect(draftHorse.scale.x).toBeCloseTo(1.0, 3);
+    const canopy = wagon.getObjectByName('WagonCanopy') as THREE.Mesh;
+    expect(canopy).toBeDefined();
+    const canopyMat = canopy.material as THREE.MeshStandardMaterial;
+    expect(canopyMat.flatShading).toBe(false);
+    expect(canopyMat.map).toBeTruthy();
+    expect(canopyMat.map?.userData?.isMerchantSackTexture).toBe(true);
+    const legFL = wagon.getObjectByName('HorseLegFL')!;
+    const wheelRotBefore = wheels[0].rotation.x;
+    wagon.userData.setMoving(true);
+    wagon.userData.updateAnimation(0.08);
+    expect(wheels[0].rotation.x).toBeGreaterThan(wheelRotBefore);
+    expect(Math.abs(legFL.rotation.x)).toBeGreaterThan(0.01);
+
+    // 4. Merchants move along road hexes up to merchantMovementPoints (3) per turn
+    const moves = campaign.moveMerchantsTurn(() => 0.0);
+    expect(moves.length).toBe(2);
+    for (const mv of moves) {
+      expect(mv.path.length).toBeGreaterThanOrEqual(2);
+      expect(mv.path.length - 1).toBeLessThanOrEqual(3);
+      for (const c of mv.path) {
+        const h = campaign.getHex(c)!;
+        expect(Boolean(h.hasRoad || h.isSettlement)).toBe(true);
+      }
+    }
+
+    // 5. Merchant button gating: disabled when no merchant is in a player-controlled region
+    const hudRoot = new Container();
+    const hud = new OverviewHud2D(hudRoot);
+    // Move both merchants into the opposite neutral region
+    campaign.merchants[0].coords = { ...oppositeRegion.settlementCoords! };
+    campaign.merchants[1].coords = { ...oppositeRegion.settlementCoords! };
+    hud.bindCampaign(campaign);
+    expect(campaign.hasMerchantInPlayerRegion('player')).toBe(false);
+    expect(hud.merchantButton.container.alpha).toBeLessThan(1);
+    hud.merchantButton.container.emit('pointertap', {} as any);
+    expect(hud.merchantPanel.isVisible()).toBe(false);
+
+    // Move one merchant back into player region -> Merchant button becomes enabled
+    campaign.merchants[0].coords = { ...playerRegion.settlementCoords! };
+    hud.refresh();
+    expect(campaign.hasMerchantInPlayerRegion('player')).toBe(true);
+    expect(hud.merchantButton.container.alpha).toBe(1);
+    hud.merchantButton.container.emit('pointertap', {} as any);
+    expect(hud.merchantPanel.isVisible()).toBe(true);
+    hud.destroy();
+
+    // 6. OverviewScene3D simultaneous merchants' turn locks player commands and ends automatically
+    const scene = new OverviewScene3D();
+    const mockHost: any = {
+      canvas: {
+        width: 800,
+        height: 600,
+        style: {},
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+      },
+      renderer: {
+        setSize: () => {},
+        setPixelRatio: () => {},
+        setClearColor: () => {},
+        render: () => {},
+        dispose: () => {},
+      },
+      attachTo: () => {},
+      detachFrom: () => {},
+    };
+    const stage = new Container();
+    const playedSounds: Array<{ category: SoundCategory; type: SoundType }> = [];
+    const mockSoundSystem = {
+      play: (category: SoundCategory, type: SoundType) => {
+        playedSounds.push({ category, type });
+      },
+    };
+    const soundsJson = JSON.parse(readFileSync('public/sounds.json', 'utf-8'));
+    expect(soundsJson.soundGroups.merchant_movement).toEqual(['merchant_horse_steps.ogg']);
+    expect(soundsJson.events.MERCHANT_MOVE).toBe('merchant_movement');
+
+    await scene.enter({
+      eventBus: new EventBus(),
+      app: { stage, screen: { width: 1920, height: 1080 } } as any,
+      stage,
+      container: {
+        clientWidth: 800,
+        clientHeight: 600,
+        style: { touchAction: '' },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        appendChild: () => {},
+        removeChild: () => {},
+      } as any,
+      getThreeRendererHost: () => mockHost,
+      soundSystem: mockSoundSystem as any,
+      templates: { globalConfig: globalCfg },
+      assets: {},
+      settings: new BattleSettings(),
+      switchScene: async () => {},
+    } as any);
+
+    expect(scene.isMerchantsTurn).toBe(false);
+    expect(scene.view!.board.getMerchantCount()).toBe(2);
+    const turnBefore = scene.campaign!.turnNumber;
+
+    // Trigger End Turn -> enters merchants' turn, plays merchant movement sound, both merchants animate simultaneously, input locked
+    playedSounds.length = 0;
+    scene.hud!.endTurnButton.container.emit('pointertap', {} as any);
+    expect(scene.isMerchantsTurn).toBe(true);
+    expect(playedSounds).toContainEqual({
+      category: SoundCategory.SOUND,
+      type: SoundType.MERCHANT_MOVE,
+    });
+    expect(scene.view!.board.isMerchantMoving('merchant_0')).toBe(true);
+    expect(scene.view!.board.isMerchantMoving('merchant_1')).toBe(true);
+    expect(scene.hud!.endTurnButton.container.alpha).toBeLessThan(1);
+    expect(scene.campaign!.turnNumber).toBe(turnBefore);
+
+    // Attempting another End Turn during merchants' turn does nothing
+    scene.handlePlayerEndTurn();
+    expect(scene.campaign!.turnNumber).toBe(turnBefore);
+
+    // Advance updates until simultaneous merchant moves complete -> merchants' turn ends automatically
+    for (let f = 0; f < 40 && scene.isMerchantsTurn; f++) {
+      scene.update(100);
+    }
+    expect(scene.isMerchantsTurn).toBe(false);
+    expect(scene.view!.board.isMerchantMoving()).toBe(false);
+    expect(scene.campaign!.turnNumber).toBe(turnBefore + 1);
+    expect(scene.hud!.endTurnButton.container.alpha).toBe(1);
+
+    // 7. Hovering & clicking a merchant in an own region highlights it and opens the Wandering Merchant panel
+    const ownRegion = scene.campaign!.regions.find((r) => r.ownerPlayerId === 'player')!;
+    const ownRoadHex = ownRegion.hexCoords.find((c) => {
+      const h = scene.campaign!.getHex(c);
+      return Boolean(h && !h.isSettlement && !scene.campaign!.getArmyAt(c));
+    })!;
+    scene.campaign!.merchants[0].coords = { ...ownRoadHex };
+    scene.view!.syncAll();
+
+    scene.view!.hoverAtHex(ownRoadHex);
+    expect(scene.view!.board.getHoveredInteractable()).toEqual({
+      kind: 'merchant',
+      merchantId: 'merchant_0',
+      ownerPlayerId: 'player',
+    });
+    expect(scene.view!.board.getActiveHoverOutlineCount()).toBeGreaterThan(0);
+
+    expect(scene.hud!.merchantPanel.isVisible()).toBe(false);
+    scene.view!.selectAtHex(ownRoadHex);
+    expect(scene.hud!.merchantPanel.isVisible()).toBe(true);
+    scene.hud!.merchantPanel.hide();
+
+    // Merchant in a non-player region is not highlighted and clicking does not open the trade panel
+    const neutralRegion = scene.campaign!.regions.find((r) => r.ownerPlayerId !== 'player')!;
+    const neutralHex = neutralRegion.hexCoords.find((c) => {
+      const h = scene.campaign!.getHex(c);
+      return Boolean(h && !h.isSettlement && !scene.campaign!.getArmyAt(c));
+    })!;
+    scene.campaign!.merchants[0].coords = { ...neutralHex };
+    scene.view!.syncAll();
+    scene.view!.hoverAtHex(neutralHex);
+    expect(scene.view!.board.getHoveredInteractable()).toBeNull();
+    scene.view!.selectAtHex(neutralHex);
+    expect(scene.hud!.merchantPanel.isVisible()).toBe(false);
+
+    await scene.exit();
+  });
+
+  it('persists army facing orientation across movement, standing still, and syncArmies until direction changes', () => {
+    const campaign = new OverviewCampaign(createStarterOverviewMap(321345));
+    const board = new OverviewBoard3D(campaign);
+    const army = campaign.armies.find((a) => a.ownerPlayerId === 'player')!;
+
+    // Move East: (x, y) -> (x + 1, y)
+    const start = { ...army.coords };
+    const east = { x: start.x + 1, y: start.y };
+    const p0 = board.hexToWorld(start.x, start.y);
+    const p1 = board.hexToWorld(east.x, east.y);
+    const expectedEastYaw = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+
+    let finished = false;
+    board.animateArmyAlongPath(army.id, [start, east], {
+      msPerHex: 100,
+      onComplete: () => {
+        finished = true;
+      },
+    });
+    for (let i = 0; i < 5 && !finished; i++) {
+      board.update(40);
+    }
+    expect(finished).toBe(true);
+    expect(army.facingYaw).toBeCloseTo(expectedEastYaw, 4);
+
+    // Syncing armies while standing still preserves the army's orientation
+    army.coords = { ...east };
+    board.syncArmies();
+    const visualAfterSync = (board as any).armyGroups.get(army.id) as THREE.Group;
+    expect(visualAfterSync.rotation.y).toBeCloseTo(expectedEastYaw, 4);
+
+    // Standing still for several update frames keeps the exact orientation
+    board.update(250);
+    board.update(250);
+    expect(visualAfterSync.rotation.y).toBeCloseTo(expectedEastYaw, 4);
+
+    // Moving West changes the orientation and persists the new yaw
+    const expectedWestYaw = Math.atan2(p0.x - p1.x, p0.z - p1.z);
+    finished = false;
+    board.animateArmyAlongPath(army.id, [east, start], {
+      msPerHex: 100,
+      onComplete: () => {
+        finished = true;
+      },
+    });
+    for (let i = 0; i < 5 && !finished; i++) {
+      board.update(40);
+    }
+    expect(finished).toBe(true);
+    expect(army.facingYaw).toBeCloseTo(expectedWestYaw, 4);
+    army.coords = { ...start };
+    board.syncArmies();
+    const visualAfterTurn = (board as any).armyGroups.get(army.id) as THREE.Group;
+    expect(visualAfterTurn.rotation.y).toBeCloseTo(expectedWestYaw, 4);
+
+    board.dispose();
+  });
+
+  it('expands OverviewHud2D top bar and right-anchors buttons to cover wide-screen displays fully', () => {
+    const root = new Container();
+    const hud = new OverviewHud2D(root);
+    expect(hud.getTopBarWidth()).toBe(1920);
+    expect(hud.menuButton.container.x).toBe(1730);
+
+    // Resize for a 21:9 ultrawide display (local viewport width 2560 x 1080)
+    hud.resize(2560, 1080);
+    expect(hud.getTopBarWidth()).toBe(2560);
+    expect(hud.menuButton.container.x).toBe(1730 + (2560 - 1920));
+    expect(hud.endTurnButton.container.x).toBe(1550 + (2560 - 1920));
+    expect(hud.merchantButton.container.x).toBe(1390 + (2560 - 1920));
+
+    hud.destroy();
   });
 });

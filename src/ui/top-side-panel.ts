@@ -3,10 +3,13 @@ import { drawBestiaryRelief, MEDIEVAL_PALETTE } from "./medieval-ui-decorations"
 
 export class TopSidePanel {
 
-  static DEFAULT_FONT_STYLE: TextOptions = { style: { fill: { color: '#ffffff', alpha: 1 }, fontSize: 16, align: 'left' } };
-  static RIGHT_ALIGN_FONT_STYLE: TextOptions = { style: { fill: { color: '#ffffff', alpha: 1 }, fontSize: 16, align: 'left' } };
-  static DEFAULT_BANNER_SIZE: number = 40;
-  static DEFAULT_BORDER_SIZE: number = 4;
+  static PANEL_WIDTH: number = 1560; // Leaves room for Menu button on left & camera toggle + FPS on right even at 1920px
+  static MENU_CLEARANCE_LEFT: number = 148;
+  static RIGHT_CONTROL_CLEARANCE: number = 168;
+  static DEFAULT_FONT_STYLE: TextOptions = { style: { fill: { color: '#ffffff', alpha: 1 }, fontSize: 24, align: 'left' } };
+  static RIGHT_ALIGN_FONT_STYLE: TextOptions = { style: { fill: { color: '#ffffff', alpha: 1 }, fontSize: 24, align: 'left' } };
+  static DEFAULT_BANNER_SIZE: number = 60; // 50% larger than original 40
+  static DEFAULT_BORDER_SIZE: number = 6;  // 50% larger than original 4
 
   private window = new Container();
   private bannerLeft?: Sprite = undefined;
@@ -24,6 +27,34 @@ export class TopSidePanel {
     if (this.turnCounterText) {
       this.turnCounterText.text = `Turn ${displayTurn}`;
     }
+  }
+
+  public centerInViewport(stageWidth: number): { x: number; rightX: number; bottomY: number } {
+    const availW = Math.max(
+      600,
+      stageWidth - TopSidePanel.MENU_CLEARANCE_LEFT - TopSidePanel.RIGHT_CONTROL_CLEARANCE
+    );
+    const scale = Math.min(1, availW / TopSidePanel.PANEL_WIDTH);
+    this.window.scale.set(scale, scale);
+
+    const effectiveWidth = TopSidePanel.PANEL_WIDTH * scale;
+    const centeredX = Math.round((stageWidth - effectiveWidth) / 2);
+    const minX = TopSidePanel.MENU_CLEARANCE_LEFT;
+    const maxX = Math.max(minX, Math.round(stageWidth - TopSidePanel.RIGHT_CONTROL_CLEARANCE - effectiveWidth));
+    const finalX = Math.max(minX, Math.min(maxX, centeredX));
+    const finalY = -7;
+
+    this.window.position.set(finalX, finalY);
+    const effectiveHeight = (TopSidePanel.DEFAULT_BANNER_SIZE + 2 * TopSidePanel.DEFAULT_BORDER_SIZE) * scale;
+    return {
+      x: finalX,
+      rightX: finalX + effectiveWidth,
+      bottomY: finalY + effectiveHeight,
+    };
+  }
+
+  public getContainer(): Container {
+    return this.window;
   }
 
   setActiveArmyIndex(index: number) {
@@ -86,7 +117,7 @@ export class TopSidePanel {
       this.leftArmyText = undefined;
     }
     this.leftArmyText = new Text({ ...TopSidePanel.DEFAULT_FONT_STYLE, text: name });
-    this.leftArmyText.position = { x: 32 + TopSidePanel.DEFAULT_BANNER_SIZE, y: 8 };
+    this.leftArmyText.position = { x: 48 + TopSidePanel.DEFAULT_BANNER_SIZE, y: 12 };
     this.window.addChild(this.leftArmyText);
   }
 
@@ -97,7 +128,10 @@ export class TopSidePanel {
       this.rightArmyText = undefined;
     }
     this.rightArmyText = new Text({ ...TopSidePanel.RIGHT_ALIGN_FONT_STYLE, text: name });
-    this.rightArmyText.position = { x: 1200 - 2 * 32 - 20 - this.rightArmyText.width, y: 8 };
+    this.rightArmyText.position = {
+      x: TopSidePanel.PANEL_WIDTH - 48 - TopSidePanel.DEFAULT_BANNER_SIZE - this.rightArmyText.width,
+      y: 12,
+    };
     this.window.addChild(this.rightArmyText);
   }
 
@@ -133,27 +167,31 @@ export class TopSidePanel {
       bottomHeight: 15,
     });
 
-    windowBg.width = 1200;
-    windowBg.height = TopSidePanel.DEFAULT_BANNER_SIZE - 5;
+    const panelWidth = TopSidePanel.PANEL_WIDTH;
+    const centerX = panelWidth * 0.5;
+    const panelHeight = TopSidePanel.DEFAULT_BANNER_SIZE - 7;
+
+    windowBg.width = panelWidth;
+    windowBg.height = panelHeight;
     windowBg.tint = 0x9a8e7a;
     this.window.addChild(windowBg);
 
     // Medieval metalwork trim with flanking lions and centered turn counter badge
     this.metalworkFrame = new Graphics();
     this.metalworkFrame.eventMode = 'none';
-    this.metalworkFrame.roundRect(2, 5, 1196, TopSidePanel.DEFAULT_BANNER_SIZE - 8, 4);
-    this.metalworkFrame.stroke({ color: MEDIEVAL_PALETTE.bronzeMid, width: 1.5, alpha: 0.85 });
-    drawBestiaryRelief(this.metalworkFrame, 'lion', 524, 22, 0.58, false, MEDIEVAL_PALETTE.bronzeLight);
-    drawBestiaryRelief(this.metalworkFrame, 'lion', 676, 22, 0.58, true, MEDIEVAL_PALETTE.bronzeLight);
+    this.metalworkFrame.roundRect(3, 7, panelWidth - 6, panelHeight - 5, 6);
+    this.metalworkFrame.stroke({ color: MEDIEVAL_PALETTE.bronzeMid, width: 2, alpha: 0.85 });
+    drawBestiaryRelief(this.metalworkFrame, 'lion', centerX - 114, 33, 0.87, false, MEDIEVAL_PALETTE.bronzeLight);
+    drawBestiaryRelief(this.metalworkFrame, 'lion', centerX + 114, 33, 0.87, true, MEDIEVAL_PALETTE.bronzeLight);
     this.window.addChild(this.metalworkFrame);
 
     // Centered turn counter badge between the two army names
     this.turnBadgeBg = new Graphics();
     this.turnBadgeBg.eventMode = 'none';
     this.turnBadgeBg
-      .roundRect(600 - 58, 8, 116, 25, 6)
+      .roundRect(centerX - 87, 12, 174, 38, 9)
       .fill({ color: 0x131922, alpha: 0.9 })
-      .stroke({ color: MEDIEVAL_PALETTE.goldBright, width: 1.5, alpha: 0.9 });
+      .stroke({ color: MEDIEVAL_PALETTE.goldBright, width: 2, alpha: 0.9 });
     this.window.addChild(this.turnBadgeBg);
 
     this.turnCounterText = new Text({
@@ -161,13 +199,13 @@ export class TopSidePanel {
       style: {
         fill: '#f4d37a',
         fontFamily: 'Georgia, serif',
-        fontSize: 15,
+        fontSize: 22,
         fontWeight: 'bold',
         align: 'center',
       },
     });
     this.turnCounterText.anchor.set(0.5);
-    this.turnCounterText.position.set(600, 20.5);
+    this.turnCounterText.position.set(centerX, 31);
     this.window.addChild(this.turnCounterText);
 
     this.bannerLeftBg = new NineSliceSprite({
@@ -181,7 +219,7 @@ export class TopSidePanel {
     this.bannerLeftBg.width = TopSidePanel.DEFAULT_BANNER_SIZE + 2 * TopSidePanel.DEFAULT_BORDER_SIZE;
     this.bannerLeftBg.height = TopSidePanel.DEFAULT_BANNER_SIZE + 2 * TopSidePanel.DEFAULT_BORDER_SIZE;
     this.bannerLeftBg.position = {
-      x: 20 - TopSidePanel.DEFAULT_BORDER_SIZE,
+      x: 30 - TopSidePanel.DEFAULT_BORDER_SIZE,
       y: 0
     };
     this.window.addChild(this.bannerLeftBg);
@@ -197,12 +235,12 @@ export class TopSidePanel {
     this.bannerRightBg.width = TopSidePanel.DEFAULT_BANNER_SIZE + 2 * TopSidePanel.DEFAULT_BORDER_SIZE;
     this.bannerRightBg.height = TopSidePanel.DEFAULT_BANNER_SIZE + 2 * TopSidePanel.DEFAULT_BORDER_SIZE;
     this.bannerRightBg.position = {
-      x: 1200 - 20 - TopSidePanel.DEFAULT_BANNER_SIZE - 2 * TopSidePanel.DEFAULT_BORDER_SIZE,
+      x: panelWidth - 30 - TopSidePanel.DEFAULT_BANNER_SIZE - 2 * TopSidePanel.DEFAULT_BORDER_SIZE,
       y: 0
     };
     this.window.addChild(this.bannerRightBg);
 
-    this.window.position = { x: 200, y: -5 };
+    this.centerInViewport(1920);
 
     this.view.addChild(this.window);
   }

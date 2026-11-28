@@ -41,6 +41,7 @@ export class OverviewScene3D implements Scene {
 
   private pendingBattle: PendingBattleContext | null = null;
   private pendingEngagement: PendingEngagementContext | null = null;
+  public isMerchantsTurn: boolean = false;
   private readonly creatureRepository = new CreatureRepository();
 
   public async enter(context: GameContext, params?: OverviewReturnParams): Promise<void> {
@@ -98,6 +99,16 @@ export class OverviewScene3D implements Scene {
               this.hud?.settlementPanel.show(this.campaign, regionId);
             }
           },
+          onSelectMerchant: () => {
+            if (this.isMerchantsTurn || !this.campaign?.hasMerchantInPlayerRegion('player')) {
+              return;
+            }
+            playUISound('click');
+            const player = this.campaign.getPlayer('player');
+            if (player) {
+              this.hud?.merchantPanel.show(player);
+            }
+          },
           onMoveArmy: (armyId, targetCoords) => {
             this.handleMoveArmy(armyId, targetCoords);
           },
@@ -130,6 +141,7 @@ export class OverviewScene3D implements Scene {
           },
           isMenuBlockingInput: () =>
             Boolean(
+              this.isMerchantsTurn ||
               this.hud?.menuPanel?.isVisible() ||
               this.hud?.factionPanel?.isVisible() ||
               this.hud?.battlePromptPanel?.isVisible() ||
@@ -149,10 +161,7 @@ export class OverviewScene3D implements Scene {
     this.hud = new OverviewHud2D(
       this.container,
       () => {
-        if (!this.campaign) return;
-        this.campaign.endTurn();
-        this.view?.syncAll();
-        this.hud?.refresh();
+        this.handlePlayerEndTurn();
       },
       {
         assets: context.assets,
@@ -200,12 +209,68 @@ export class OverviewScene3D implements Scene {
       }
     );
     this.hud.bindCampaign(this.campaign);
+    this.syncHudViewportSize();
     if (context.settings) {
       void context.musicManager?.setMode('global', context.settings);
     }
   }
 
+  private syncHudViewportSize(screenWidth?: number, screenHeight?: number): void {
+    if (!this.hud) return;
+    const rawW =
+      screenWidth ??
+      this.context?.app?.screen?.width ??
+      (typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1920);
+    const rawH =
+      screenHeight ??
+      this.context?.app?.screen?.height ??
+      (typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 1080);
+    const parentScale = this.container.parent?.scale ?? this.context?.stage?.scale;
+    const scaleX = parentScale?.x || 1;
+    const scaleY = parentScale?.y || 1;
+    this.hud.resize(rawW / scaleX, rawH / scaleY);
+  }
+
+  /**
+   * Ends the player's turn and automatically runs the invisible merchants' turn:
+   * all merchants move simultaneously along roads while player commands are locked.
+   */
+  public handlePlayerEndTurn(): void {
+    if (!this.campaign || this.campaign.finished || this.isMerchantsTurn) return;
+
+    this.isMerchantsTurn = true;
+    this.view?.setMoveTargetMode(false);
+    this.hud?.setMerchantsTurnActive(true);
+
+    const merchantMoves = this.campaign.moveMerchantsTurn();
+    const hasVisibleMerchantMove = merchantMoves.some(
+      (m) => m.path.length >= 2 && m.path.some((c) => this.campaign!.isHexVisible(c))
+    );
+    if (hasVisibleMerchantMove) {
+      this.context?.soundSystem?.play(SoundCategory.SOUND, SoundType.MERCHANT_MOVE, false);
+    }
+
+    const finishMerchantsTurn = () => {
+      if (!this.campaign) {
+        this.isMerchantsTurn = false;
+        return;
+      }
+      this.campaign.endTurn({ skipMerchantMove: true });
+      this.isMerchantsTurn = false;
+      this.hud?.setMerchantsTurnActive(false);
+      this.view?.syncAll();
+      this.hud?.refresh();
+    };
+
+    const startedAnim =
+      this.view?.animateMerchantsTurn(merchantMoves, finishMerchantsTurn) ?? false;
+    if (!startedAnim) {
+      finishMerchantsTurn();
+    }
+  }
+
   public handleSelectHex(coords: Coords, focusKind?: OverviewSelectionKind): void {
+    if (this.isMerchantsTurn) return;
     const army = this.campaign?.getArmyAt(coords);
     if (army && focusKind !== 'settlement') {
       const soundType =
@@ -428,6 +493,7 @@ export class OverviewScene3D implements Scene {
 
   public resize(width: number, height: number): void {
     this.view?.resize(width, height);
+    this.syncHudViewportSize(width, height);
   }
 
   public exit(): void {

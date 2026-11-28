@@ -3,6 +3,7 @@ import { Camera3DConfig } from './types';
 import { Coords } from '../shared';
 import {
   BattleLocationType,
+  createOverviewDayStarrySkyboxTexture,
   createSkyboxMesh,
   getSkyboxThemeColors,
   normalizeBattleLocationType,
@@ -23,6 +24,9 @@ import {
 export interface ThreeSceneManagerOptions {
   enableWeather?: boolean;
   internalResolutionScaling?: number;
+  initialDistance?: number;
+  initialPitch?: number;
+  initialTarget?: { x: number; y: number; z: number };
 }
 
 export class ThreeSceneManager {
@@ -39,6 +43,7 @@ export class ThreeSceneManager {
   private containerElement: HTMLElement;
 
   // Camera Orbit / Navigation parameters
+  private initialCameraTarget: THREE.Vector3 = new THREE.Vector3(0, 0, 0);
   private cameraTarget: THREE.Vector3 = new THREE.Vector3(0, 0, 0);
   private cameraDistance: number = 18.0;
   private cameraYaw: number = 0; // horizontal rotation in radians
@@ -114,6 +119,32 @@ export class ThreeSceneManager {
     );
 
     this.renderer.setSize(scaled.width, scaled.height, false);
+
+    if (options.initialDistance !== undefined) {
+      const clampedDistance = Math.max(
+        this.cameraConfig.minDistance,
+        Math.min(this.cameraConfig.maxDistance, options.initialDistance)
+      );
+      this.cameraConfig.initialDistance = clampedDistance;
+      this.cameraDistance = clampedDistance;
+    }
+    if (options.initialPitch !== undefined) {
+      const clampedPitch = Math.max(
+        this.cameraConfig.minPitch,
+        Math.min(this.cameraConfig.maxPitch, options.initialPitch)
+      );
+      this.cameraConfig.initialPitch = clampedPitch;
+      this.cameraPitch = clampedPitch;
+    }
+
+    if (options.initialTarget) {
+      this.initialCameraTarget.set(
+        options.initialTarget.x,
+        options.initialTarget.y,
+        options.initialTarget.z
+      );
+      this.cameraTarget.copy(this.initialCameraTarget);
+    }
 
     this.setupLighting();
     this.setupSkyBackground();
@@ -244,12 +275,44 @@ export class ThreeSceneManager {
     this.scene.fog = new THREE.FogExp2(theme.fogHex, theme.fogDensity);
     this.renderer.setClearColor(theme.horizonHex, 1.0);
     if (this.skyboxMesh) {
+      this.skyboxMesh.visible = true;
       updateSkyboxMeshTheme(this.skyboxMesh, normalized);
     } else {
       this.skyboxMesh = createSkyboxMesh(normalized, 120);
       this.scene.add(this.skyboxMesh);
     }
+    this.scene.background = null;
     this.weatherSystem?.setBaseEnvironment(theme.fogHex, theme.fogDensity, theme.horizonHex);
+  }
+
+  public setSolidBackgroundColor(colorHex: number, disableFog: boolean = true): void {
+    this.scene.background = new THREE.Color(colorHex);
+    this.renderer.setClearColor(colorHex, 1.0);
+    if (this.skyboxMesh) {
+      this.skyboxMesh.visible = false;
+    }
+    if (disableFog) {
+      this.scene.fog = null;
+    }
+  }
+
+  /**
+   * Configures the skybox with a daytime upper hemisphere and a starry night lower hemisphere
+   * for the global overview map.
+   */
+  public setOverviewDayStarrySkybox(): void {
+    this.scene.background = null;
+    this.scene.fog = new THREE.FogExp2(0x9cb8d4, 0.0035);
+    this.renderer.setClearColor(0x090d1c, 1.0);
+    if (!this.skyboxMesh) {
+      this.skyboxMesh = createSkyboxMesh(this.skyboxTheme, 120);
+      this.scene.add(this.skyboxMesh);
+    }
+    const mat = this.skyboxMesh.material as THREE.MeshBasicMaterial;
+    mat.map = createOverviewDayStarrySkyboxTexture();
+    mat.needsUpdate = true;
+    this.skyboxMesh.visible = true;
+    this.skyboxMesh.userData.isOverviewDayStarrySkybox = true;
   }
 
   public setWeather(weather: WeatherType): void {
@@ -395,7 +458,7 @@ export class ThreeSceneManager {
   }
 
   public resetCamera(): void {
-    this.cameraTarget.set(0, 0, 0);
+    this.cameraTarget.copy(this.initialCameraTarget);
     this.cameraYaw = 0;
     this.cameraPitch = this.cameraConfig.initialPitch;
     this.cameraDistance = this.cameraConfig.initialDistance;

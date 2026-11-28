@@ -3,6 +3,7 @@ import {
   OverviewArmy,
   OverviewCampaignConfig,
   OverviewHex,
+  OverviewMerchant,
   OverviewPlayer,
   RegionState,
 } from './overview-types';
@@ -20,6 +21,8 @@ export interface OverviewSaveEntry {
     regions: RegionState[];
     players: OverviewPlayer[];
     armies: OverviewArmy[];
+    merchants?: OverviewMerchant[];
+    merchantMovementPoints?: number;
     turnNumber: number;
     currentPlayerId: string;
     finished: boolean;
@@ -64,6 +67,8 @@ export class OverviewSaveManager {
           regions: campaign.regions,
           players: campaign.players,
           armies: campaign.armies,
+          merchants: campaign.merchants,
+          merchantMovementPoints: campaign.merchantMovementPoints,
           turnNumber: campaign.turnNumber,
           currentPlayerId: campaign.currentPlayerId,
           finished: campaign.finished,
@@ -88,6 +93,8 @@ export class OverviewSaveManager {
       regions: d.regions,
       players: d.players,
       armies: d.armies,
+      merchants: d.merchants,
+      merchantMovementPoints: d.merchantMovementPoints,
     });
     campaign.turnNumber = d.turnNumber;
     campaign.currentPlayerId = d.currentPlayerId;

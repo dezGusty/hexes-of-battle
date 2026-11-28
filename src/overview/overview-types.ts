@@ -96,6 +96,15 @@ export interface ArmySquad {
 }
 
 export const DEFAULT_ARMY_SIGHT_RANGE = 6;
+export const DEFAULT_MERCHANT_MOVEMENT_POINTS = 3;
+
+export interface OverviewMerchant {
+  id: string;
+  coords: Coords;
+  previousCoords?: Coords | null;
+  movementPoints: number;
+  maxMovementPoints: number;
+}
 
 export interface OverviewArmy {
   id: string;
@@ -106,6 +115,8 @@ export interface OverviewArmy {
   sightRange?: number;
   squads: ArmySquad[];
   isGarrison?: boolean;
+  /** Last facing yaw angle (radians, Three.js rotation.y) on the global map */
+  facingYaw?: number;
 }
 
 export interface OverviewPlayer {
@@ -139,6 +150,8 @@ export interface GlobalConfig {
   neutralFaction?: Partial<NeutralFactionConfig>;
   playerColors?: Record<string, string>;
   playerBanners?: Record<string, string>;
+  merchantMovementPoints?: number;
+  merchant_movement_points?: number;
 }
 
 export const DEFAULT_NEUTRAL_FACTION: NeutralFactionConfig = {

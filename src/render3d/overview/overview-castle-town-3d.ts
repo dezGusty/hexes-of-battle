@@ -861,7 +861,7 @@ export function createCastleSettlementHex(options: CastleSettlementOptions = {})
   clothPivot.position.set(0, poleHeight - flagHeight * 0.55, 0);
   clothPivot.userData.isOverviewFlagPivot = true;
 
-  const clothGeo = new THREE.PlaneGeometry(flagWidth, flagHeight, 6, 2);
+  const clothGeo = new THREE.PlaneGeometry(flagWidth, flagHeight, 12, 8);
   clothGeo.translate(flagWidth * 0.5, 0, 0);
   const cPos = clothGeo.attributes.position;
   const basePositions = Float32Array.from(cPos.array as Float32Array);

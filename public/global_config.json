@@ -42,5 +42,6 @@
     "name": "Neutral",
     "color": "#8c929a",
     "banner": "banner17.png"
-  }
+  },
+  "merchantMovementPoints": 3
 }

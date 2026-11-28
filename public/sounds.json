@@ -35,6 +35,9 @@
     ],
     "army_select_enemy": [
       "army_select_enemy.ogg"
+    ],
+    "merchant_movement": [
+      "merchant_horse_steps.ogg"
     ]
   },
   "unitMovementSounds": {
@@ -88,6 +91,7 @@
     "ARMY_ISSUE_ATTACK": "army_issue_attack",
     "ARMY_SELECT_OWN": "army_select_own",
     "ARMY_SELECT_ENEMY": "army_select_enemy",
+    "MERCHANT_MOVE": "merchant_movement",
     "BATTLE_MUSIC": "track_dark_whispers"
   },
   "ui": {

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { BattleSettings } from '../../battle/settings';
 import { OverviewAmbientAudio } from '../../overview/overview-ambient-audio';
-import { OverviewCampaign } from '../../overview/overview-campaign';
+import { MerchantTurnMove, OverviewCampaign } from '../../overview/overview-campaign';
 import { Coords } from '../../shared';
 import { ThreeSceneDebugger } from '../debug/three-scene-debugger';
 import { ThreeRendererHost } from '../three-renderer-host';
@@ -10,11 +10,12 @@ import { setUnitRimLightingEnabled, isUnitRimLightingEnabled } from '../units/un
 import { OverviewBoard3D } from './overview-board-3d';
 import { OverviewHoverTarget } from './overview-hover-outline';
 
-export type OverviewSelectionKind = 'army' | 'settlement' | 'other';
+export type OverviewSelectionKind = 'army' | 'settlement' | 'merchant' | 'other';
 
 export interface OverviewView3DCallbacks {
   onSelectHex?: (coords: Coords, focusKind?: OverviewSelectionKind) => void;
   onSelectSettlement?: (regionId: string) => void;
+  onSelectMerchant?: (merchantId: string) => void;
   onMoveArmy?: (armyId: string, targetCoords: Coords) => void;
   onHoverRegion?: (regionId: string | null) => void;
   onHoverInteractable?: (target: OverviewHoverTarget | null) => void;
@@ -47,10 +48,16 @@ export class OverviewView3D {
   private pressedKeys: Set<string> = new Set();
   private lastHoveredHexKey: string | null = null;
   private lastHoveredInteractableKey: string | null = null;
+  private activeTouchPointers: Map<number, Coords> = new Map();
+  private lastPinchDistance: number | null = null;
+  private isPinching = false;
+  private previousContainerTouchAction: string | null = null;
 
   private boundPointerDown?: (e: PointerEvent) => void;
   private boundPointerMove?: (e: PointerEvent) => void;
   private boundPointerUp?: (e: PointerEvent) => void;
+  private boundPointerCancel?: (e: PointerEvent) => void;
+  private boundTouchMove?: (e: TouchEvent) => void;
   private boundWheel?: (e: WheelEvent) => void;
   private boundContextMenu?: (e: MouseEvent) => void;
   private boundKeyDown?: (e: KeyboardEvent) => void;
@@ -69,6 +76,7 @@ export class OverviewView3D {
       enableWeather: false,
       internalResolutionScaling: this.settings.internalResolutionScaling,
     });
+    this.sceneManager.setOverviewDayStarrySkybox();
     this.board = new OverviewBoard3D(campaign);
     this.sceneManager.scene.add(this.board.group);
     this.sceneManager.setCameraTarget(new THREE.Vector3(0, 0, 0));
@@ -103,14 +111,47 @@ export class OverviewView3D {
     };
   }
 
+  private getPinchDistance(): number | null {
+    if (this.activeTouchPointers.size < 2) return null;
+    const iter = this.activeTouchPointers.values();
+    const p1 = iter.next().value as Coords;
+    const p2 = iter.next().value as Coords;
+    return Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  }
+
   private attachInputListeners(): void {
     if (typeof window === 'undefined' || !this.container?.addEventListener) return;
 
+    if (this.container.style) {
+      this.previousContainerTouchAction = this.container.style.touchAction ?? '';
+      this.container.style.touchAction = 'none';
+    }
+    if (this.sceneManager.canvas?.style) {
+      this.sceneManager.canvas.style.touchAction = 'none';
+    }
+
     this.boundContextMenu = (e: MouseEvent) => e.preventDefault();
+    this.boundTouchMove = (e: TouchEvent) => {
+      if (e.touches && e.touches.length >= 2) {
+        e.preventDefault();
+      }
+    };
     this.boundPointerDown = (e: PointerEvent) => {
       if (this.callbacks.isMenuBlockingInput?.()) return;
       const stageCoords = this.getStageCoords(e.clientX, e.clientY);
       if (this.callbacks.isPointerOverHud?.(stageCoords)) return;
+
+      if (e.pointerType === 'touch') {
+        this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.activeTouchPointers.size >= 2) {
+          this.isPinching = true;
+          this.isDragging = true;
+          this.isPointerDown = true;
+          this.lastPinchDistance = this.getPinchDistance();
+          return;
+        }
+      }
+
       this.isPointerDown = true;
       this.isDragging = false;
       this.pointerButton = e.button;
@@ -124,7 +165,29 @@ export class OverviewView3D {
       if (this.callbacks.isMenuBlockingInput?.()) {
         this.isPointerDown = false;
         this.isDragging = false;
+        this.isPinching = false;
+        this.lastPinchDistance = null;
+        this.activeTouchPointers.clear();
         return;
+      }
+
+      if (e.pointerType === 'touch' && this.activeTouchPointers.has(e.pointerId)) {
+        this.activeTouchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.activeTouchPointers.size >= 2) {
+          const dist = this.getPinchDistance();
+          if (dist !== null && this.lastPinchDistance !== null) {
+            const deltaPx = dist - this.lastPinchDistance;
+            if (Math.abs(deltaPx) > 0.01) {
+              // Spread fingers apart (deltaPx > 0) -> zoom in (reduce camera distance);
+              // Pinch fingers together (deltaPx < 0) -> zoom out (increase camera distance).
+              this.sceneManager.zoomCamera(-deltaPx * 0.045);
+            }
+          }
+          this.lastPinchDistance = dist;
+          this.isPinching = true;
+          this.isDragging = true;
+          return;
+        }
       }
 
       if (!this.isPointerDown) {
@@ -133,6 +196,11 @@ export class OverviewView3D {
           return;
         }
         if (typeof this.sceneManager.canvas?.getBoundingClientRect === 'function') {
+          const directMerchantId = this.raycastInteractableMerchant(e.clientX, e.clientY);
+          if (directMerchantId) {
+            this.hoverMerchantById(directMerchantId);
+            return;
+          }
           const hits = this.sceneManager.raycastFromScreen(
             e.clientX,
             e.clientY,
@@ -162,8 +230,25 @@ export class OverviewView3D {
       }
       this.lastPointerPos = { x: e.clientX, y: e.clientY };
     };
-    this.boundPointerUp = (e: PointerEvent) => {
-      if (this.callbacks.isMenuBlockingInput?.()) {
+    const handlePointerEnd = (e: PointerEvent, isCancel: boolean) => {
+      if (e.pointerType === 'touch') {
+        this.activeTouchPointers.delete(e.pointerId);
+        if (this.isPinching) {
+          this.lastPinchDistance = this.getPinchDistance();
+          if (this.activeTouchPointers.size === 1) {
+            const remaining = this.activeTouchPointers.values().next().value as Coords;
+            this.lastPointerPos = { x: remaining.x, y: remaining.y };
+            this.pointerDownPos = { x: remaining.x, y: remaining.y };
+          } else if (this.activeTouchPointers.size === 0) {
+            this.isPinching = false;
+            this.isPointerDown = false;
+            this.isDragging = false;
+          }
+          return;
+        }
+      }
+
+      if (isCancel || this.callbacks.isMenuBlockingInput?.()) {
         this.isPointerDown = false;
         this.isDragging = false;
         return;
@@ -180,6 +265,8 @@ export class OverviewView3D {
         this.handleHexClick(e.clientX, e.clientY, e.button);
       }
     };
+    this.boundPointerUp = (e: PointerEvent) => handlePointerEnd(e, false);
+    this.boundPointerCancel = (e: PointerEvent) => handlePointerEnd(e, true);
     this.boundWheel = (e: WheelEvent) => {
       if (this.callbacks.isMenuBlockingInput?.()) return;
       this.sceneManager.zoomCamera(e.deltaY * 0.01);
@@ -202,20 +289,97 @@ export class OverviewView3D {
     };
     this.boundBlur = () => {
       this.pressedKeys.clear();
+      this.activeTouchPointers.clear();
+      this.isPinching = false;
+      this.lastPinchDistance = null;
+      this.isPointerDown = false;
+      this.isDragging = false;
     };
 
     this.container.addEventListener('contextmenu', this.boundContextMenu);
+    this.container.addEventListener('touchmove', this.boundTouchMove, { passive: false });
     window.addEventListener('pointerdown', this.boundPointerDown);
     window.addEventListener('pointermove', this.boundPointerMove);
     window.addEventListener('pointerup', this.boundPointerUp);
+    window.addEventListener('pointercancel', this.boundPointerCancel);
     window.addEventListener('wheel', this.boundWheel, { passive: true });
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('blur', this.boundBlur);
   }
 
+  private raycastInteractableMerchant(clientX: number, clientY: number): string | null {
+    if (this.board.merchantsGroup.children.length === 0) return null;
+    const hits = this.sceneManager.raycastFromScreen(
+      clientX,
+      clientY,
+      this.board.merchantsGroup.children,
+      true
+    );
+    for (const hit of hits) {
+      let curr: THREE.Object3D | null = hit.object;
+      while (curr) {
+        if (curr.userData?.merchantId) {
+          const merchant = this.campaign.getMerchantById(curr.userData.merchantId);
+          if (
+            merchant &&
+            this.campaign.isHexVisible(merchant.coords) &&
+            this.campaign.isMerchantInPlayerRegion(merchant, 'player')
+          ) {
+            return merchant.id;
+          }
+          break;
+        }
+        curr = curr.parent;
+      }
+    }
+    return null;
+  }
+
+  public hoverMerchantById(merchantId: string): void {
+    const merchant = this.campaign.getMerchantById(merchantId);
+    if (
+      !merchant ||
+      !this.campaign.isHexVisible(merchant.coords) ||
+      !this.campaign.isMerchantInPlayerRegion(merchant, 'player')
+    ) {
+      return;
+    }
+    const hex = this.campaign.getHex(merchant.coords);
+    this.board.setHoveredRegion(hex?.regionId ?? null);
+    this.callbacks.onHoverRegion?.(hex?.regionId ?? null);
+
+    const interactable: OverviewHoverTarget = {
+      kind: 'merchant',
+      merchantId: merchant.id,
+      ownerPlayerId: 'player',
+    };
+    const key = `merchant:${merchant.id}`;
+    if (key !== this.lastHoveredInteractableKey) {
+      this.lastHoveredInteractableKey = key;
+      this.board.setHoveredInteractable(interactable);
+      this.callbacks.onHoverInteractable?.(interactable);
+    }
+  }
+
   public handleHexClick(clientX: number, clientY: number, button: number = 0): void {
     if (this.callbacks.isMenuBlockingInput?.()) return;
+    if (button === 0 && !this.isMoveTargetMode) {
+      const directMerchantId = this.raycastInteractableMerchant(clientX, clientY);
+      if (directMerchantId) {
+        const merchant = this.campaign.getMerchantById(directMerchantId);
+        if (merchant) {
+          this.selectedArmyId = null;
+          this.selectedSettlementRegionId = null;
+          this.selectedHexCoords = { ...merchant.coords };
+          this.selectedEntityKind = 'merchant';
+          this.board.setReachableHexes([]);
+          this.board.setMovePath([]);
+          this.callbacks.onSelectMerchant?.(merchant.id);
+          return;
+        }
+      }
+    }
     const hits = this.sceneManager.raycastFromScreen(
       clientX,
       clientY,
@@ -281,6 +445,15 @@ export class OverviewView3D {
       };
     }
 
+    const merchant = this.campaign.getMerchantAt(coords);
+    if (merchant && region && region.ownerPlayerId === 'player') {
+      return {
+        kind: 'merchant',
+        merchantId: merchant.id,
+        ownerPlayerId: 'player',
+      };
+    }
+
     return null;
   }
 
@@ -324,7 +497,9 @@ export class OverviewView3D {
     const interactableKey = interactable
       ? interactable.kind === 'army'
         ? `army:${interactable.armyId}`
-        : `settlement:${interactable.regionId}`
+        : interactable.kind === 'settlement'
+          ? `settlement:${interactable.regionId}`
+          : `merchant:${interactable.merchantId}`
       : null;
     if (interactableKey !== this.lastHoveredInteractableKey) {
       this.lastHoveredInteractableKey = interactableKey;
@@ -424,6 +599,19 @@ export class OverviewView3D {
       this.setMoveTargetMode(false);
       this.board.setReachableHexes([]);
       this.callbacks.onSelectHex?.(coords, 'settlement');
+      return;
+    }
+
+    // Merchant in player-owned region
+    const merchant = this.campaign.getMerchantAt(coords);
+    if (merchant && region && region.ownerPlayerId === 'player') {
+      this.selectedArmyId = null;
+      this.selectedSettlementRegionId = null;
+      this.selectedHexCoords = { ...coords };
+      this.selectedEntityKind = 'merchant';
+      this.setMoveTargetMode(false);
+      this.board.setReachableHexes([]);
+      this.callbacks.onSelectMerchant?.(merchant.id);
       return;
     }
 
@@ -549,10 +737,23 @@ export class OverviewView3D {
     this.board.rebuildLandmarks();
     this.board.rebuildSettlementLabels();
     this.board.syncArmies();
+    this.board.syncMerchants();
     if (this.selectedArmyId) {
       const reachable = this.campaign.getReachableHexes(this.selectedArmyId);
       this.board.setReachableHexes(reachable.keys());
     }
+  }
+
+  public animateMerchantsTurn(
+    moves: MerchantTurnMove[],
+    onComplete?: () => void
+  ): boolean {
+    const speedMult = this.settings.getOverviewAnimationSpeedMultiplier?.() ?? 1;
+    const baseMsPerHex = 380;
+    return this.board.animateMerchantsSimultaneously(moves, {
+      msPerHex: Math.max(80, baseMsPerHex / Math.max(0.25, speedMult)),
+      onComplete,
+    });
   }
 
   public animateArmyAlongPath(
@@ -643,15 +844,23 @@ export class OverviewView3D {
     if (this.boundContextMenu) {
       this.container?.removeEventListener('contextmenu', this.boundContextMenu);
     }
+    if (this.boundTouchMove) {
+      this.container?.removeEventListener('touchmove', this.boundTouchMove);
+    }
+    if (this.container?.style && this.previousContainerTouchAction !== null) {
+      this.container.style.touchAction = this.previousContainerTouchAction;
+    }
     if (typeof window !== 'undefined') {
       if (this.boundPointerDown) window.removeEventListener('pointerdown', this.boundPointerDown);
       if (this.boundPointerMove) window.removeEventListener('pointermove', this.boundPointerMove);
       if (this.boundPointerUp) window.removeEventListener('pointerup', this.boundPointerUp);
+      if (this.boundPointerCancel) window.removeEventListener('pointercancel', this.boundPointerCancel);
       if (this.boundWheel) window.removeEventListener('wheel', this.boundWheel);
       if (this.boundKeyDown) window.removeEventListener('keydown', this.boundKeyDown);
       if (this.boundKeyUp) window.removeEventListener('keyup', this.boundKeyUp);
       if (this.boundBlur) window.removeEventListener('blur', this.boundBlur);
     }
+    this.activeTouchPointers.clear();
     this.pressedKeys.clear();
     this.board.dispose();
     this.sceneManager.dispose();

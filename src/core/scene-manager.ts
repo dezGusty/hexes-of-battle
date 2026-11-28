@@ -31,14 +31,46 @@ export class SceneManager {
     return Boolean(this.loadingOverlay && this.loadingOverlay.parent === this.rootContainer);
   }
 
+  public getLoadingOverlay(): Container | null {
+    return this.loadingOverlay;
+  }
+
+  private layoutLoadingOverlay(screenWidth?: number, screenHeight?: number): void {
+    if (!this.loadingOverlay) return;
+    const bg = this.loadingOverlay.children[0] as Graphics | undefined;
+    const text = this.loadingOverlay.children[1] as Text | undefined;
+    if (!bg || !text) return;
+
+    const ctx = this.contextGetter?.();
+    const rawW =
+      screenWidth ??
+      ctx?.app?.screen?.width ??
+      (typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1920);
+    const rawH =
+      screenHeight ??
+      ctx?.app?.screen?.height ??
+      (typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 1080);
+
+    const scaleX = this.rootContainer.scale?.x || 1;
+    const scaleY = this.rootContainer.scale?.y || 1;
+    const offsetX = this.rootContainer.position?.x || 0;
+    const offsetY = this.rootContainer.position?.y || 0;
+
+    const localLeft = -offsetX / scaleX;
+    const localTop = -offsetY / scaleY;
+    const localW = rawW / scaleX;
+    const localH = rawH / scaleY;
+
+    bg.clear();
+    bg.rect(localLeft, localTop, localW, localH).fill({ color: 0x000000, alpha: 1 });
+    text.position.set(localLeft + localW * 0.5, localTop + localH * 0.5);
+  }
+
   private showLoadingOverlay(label: string = 'Loading...'): void {
     this.hideLoadingOverlay();
     const overlay = new Container();
     overlay.zIndex = 99999;
     const bg = new Graphics();
-    const w = typeof window !== 'undefined' ? Math.max(1920, window.innerWidth) : 1920;
-    const h = typeof window !== 'undefined' ? Math.max(1080, window.innerHeight) : 1080;
-    bg.rect(0, 0, w, h).fill({ color: 0x000000, alpha: 1 });
 
     const text = new Text({
       text: label,
@@ -50,12 +82,10 @@ export class SceneManager {
       },
     });
     text.anchor.set(0.5);
-    const centerX = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth / 2 : 960;
-    const centerY = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight / 2 : 540;
-    text.position.set(centerX, centerY);
 
     overlay.addChild(bg, text);
     this.loadingOverlay = overlay;
+    this.layoutLoadingOverlay();
     this.rootContainer.addChild(overlay);
   }
 
@@ -130,6 +160,7 @@ export class SceneManager {
   }
 
   public resize(width: number, height: number): void {
+    this.layoutLoadingOverlay(width, height);
     if (this.currentScene?.resize) {
       this.currentScene.resize(width, height);
     }

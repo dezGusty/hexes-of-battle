@@ -19,18 +19,25 @@ import {
 import {
   createEmptyResourcePool,
   DEFAULT_ARMY_SIGHT_RANGE,
+  DEFAULT_MERCHANT_MOVEMENT_POINTS,
   DEFAULT_NEUTRAL_FACTION,
   isOverviewTerrainPassable,
   NeutralFactionConfig,
   OverviewArmy,
   OverviewCampaignConfig,
   OverviewHex,
+  OverviewMerchant,
   OverviewPlayer,
   OverviewResourceType,
   OverviewTerrainType,
   RegionState,
   ResourcePool,
 } from './overview-types';
+
+export interface MerchantTurnMove {
+  merchantId: string;
+  path: Coords[];
+}
 
 export interface MoveArmyOutcome {
   moved: boolean;
@@ -80,6 +87,8 @@ export class OverviewCampaign {
   public readonly players: OverviewPlayer[];
   public readonly neutralFaction: NeutralFactionConfig;
   public armies: OverviewArmy[];
+  public merchants: OverviewMerchant[];
+  public merchantMovementPoints: number;
   public turnNumber: number = 1;
   public currentPlayerId: string = 'player';
   public finished: boolean = false;
@@ -97,7 +106,118 @@ export class OverviewCampaign {
       ? { ...DEFAULT_NEUTRAL_FACTION, ...generated.neutralFaction }
       : { ...DEFAULT_NEUTRAL_FACTION };
     this.armies = generated.armies;
+    this.merchantMovementPoints =
+      typeof generated.merchantMovementPoints === 'number' && generated.merchantMovementPoints >= 1
+        ? Math.floor(generated.merchantMovementPoints)
+        : DEFAULT_MERCHANT_MOVEMENT_POINTS;
+    this.merchants = (generated.merchants ?? []).map((m) => ({
+      ...m,
+      coords: { ...m.coords },
+      previousCoords: m.previousCoords ? { ...m.previousCoords } : null,
+      movementPoints: m.movementPoints ?? this.merchantMovementPoints,
+      maxMovementPoints: m.maxMovementPoints ?? this.merchantMovementPoints,
+    }));
     this.recomputeFogOfWar();
+  }
+
+  public hasMerchantInRegion(regionId: string): boolean {
+    for (const merchant of this.merchants) {
+      const hex = this.getHex(merchant.coords);
+      if (hex && hex.regionId === regionId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public getMerchantAt(coords: Coords): OverviewMerchant | undefined {
+    return this.merchants.find(
+      (m) => m.coords.x === coords.x && m.coords.y === coords.y
+    );
+  }
+
+  public getMerchantById(merchantId: string): OverviewMerchant | undefined {
+    return this.merchants.find((m) => m.id === merchantId);
+  }
+
+  public isMerchantInPlayerRegion(merchant: OverviewMerchant, playerId: string = 'player'): boolean {
+    const hex = this.getHex(merchant.coords);
+    if (!hex) return false;
+    const region = this.getRegionById(hex.regionId);
+    return Boolean(region && region.ownerPlayerId === playerId);
+  }
+
+  public hasMerchantInPlayerRegion(playerId: string = 'player'): boolean {
+    for (const merchant of this.merchants) {
+      const hex = this.getHex(merchant.coords);
+      if (!hex) continue;
+      const region = this.getRegionById(hex.regionId);
+      if (region && region.ownerPlayerId === playerId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Executes the merchants' turn: each merchant independently moves up to its movement points
+   * along connected road hexes. Upon reaching a settlement, a merchant may randomly choose any
+   * available road direction leaving that settlement.
+   */
+  public moveMerchantsTurn(rng: () => number = Math.random): MerchantTurnMove[] {
+    const moves: MerchantTurnMove[] = [];
+
+    for (const merchant of this.merchants) {
+      const steps = Math.max(1, merchant.maxMovementPoints || this.merchantMovementPoints);
+      merchant.movementPoints = steps;
+      const path: Coords[] = [{ ...merchant.coords }];
+      let curr: Coords = { ...merchant.coords };
+      let prev: Coords | null = merchant.previousCoords ? { ...merchant.previousCoords } : null;
+
+      for (let s = 0; s < steps; s++) {
+        const currHex = this.getHex(curr);
+        if (!currHex) break;
+
+        let roadNeighbors: Coords[] = (currHex.roadConnections ?? []).filter((c) =>
+          Boolean(this.getHex(c))
+        );
+        if (roadNeighbors.length === 0) {
+          // Fallback: look for adjacent hexes marked as road or settlement
+          roadNeighbors = HexMap.getNeighboursInBounds(curr, this.mapWidth, this.mapHeight).filter(
+            (n) => {
+              const nh = this.getHex(n);
+              return Boolean(nh && (nh.hasRoad || nh.isSettlement));
+            }
+          );
+        }
+        if (roadNeighbors.length === 0) break;
+
+        let candidates: Coords[];
+        if (currHex.isSettlement) {
+          // At a settlement, merchants may change direction randomly to any available road exit
+          candidates = roadNeighbors;
+        } else {
+          // Along a road, continue forward without backtracking unless at a dead end
+          const forward = prev
+            ? roadNeighbors.filter((n) => n.x !== prev!.x || n.y !== prev!.y)
+            : roadNeighbors;
+          candidates = forward.length > 0 ? forward : roadNeighbors;
+        }
+
+        const idx = Math.min(candidates.length - 1, Math.floor(rng() * candidates.length));
+        const next = candidates[idx];
+        prev = { ...curr };
+        curr = { x: next.x, y: next.y };
+        path.push({ ...curr });
+        merchant.movementPoints = Math.max(0, merchant.movementPoints - 1);
+      }
+
+      merchant.coords = { ...curr };
+      merchant.previousCoords = prev ? { ...prev } : null;
+      moves.push({ merchantId: merchant.id, path });
+    }
+
+    return moves;
   }
 
   public getFactionColor(ownerPlayerId: string | null): string {
@@ -501,7 +621,7 @@ export class OverviewCampaign {
       c.armyAlignment = 1;
       c.facingDirection = HexDirection.WEST;
       c.position = {
-        x: Math.max(0, mapWidth - 3 - Math.floor(idx / rows)),
+        x: Math.max(0, mapWidth - 2 - Math.floor(idx / rows)),
         y: Math.min(mapHeight - 1, 1 + (idx % rows)),
       };
       creatures.push(c);
@@ -683,8 +803,15 @@ export class OverviewCampaign {
     return delta;
   }
 
-  public endTurn(): void {
-    if (this.finished) return;
+  public endTurn(options?: {
+    skipMerchantMove?: boolean;
+    merchantRng?: () => number;
+  }): MerchantTurnMove[] {
+    if (this.finished) return [];
+
+    const merchantMoves = options?.skipMerchantMove
+      ? []
+      : this.moveMerchantsTurn(options?.merchantRng);
 
     for (const region of this.regions) {
       if (!region.settlementTier) continue;
@@ -721,6 +848,7 @@ export class OverviewCampaign {
 
     this.turnNumber++;
     this.checkVictoryConditions();
+    return merchantMoves;
   }
 
   private updateEliminatedPlayers(): void {

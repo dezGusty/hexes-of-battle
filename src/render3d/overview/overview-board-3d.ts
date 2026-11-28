@@ -16,6 +16,8 @@ import {
   getHoverOutlineColorForOwner,
   OverviewHoverTarget,
 } from './overview-hover-outline';
+import { createOverviewMerchantModel } from './overview-merchant-3d';
+import type { MerchantTurnMove } from '../../overview/overview-campaign';
 import {
   createOverviewAgricultureModel,
   createOverviewBridgeModel,
@@ -120,6 +122,7 @@ export class OverviewBoard3D {
   private readonly coordsGroup = new THREE.Group();
   private readonly landmarksGroup = new THREE.Group();
   private readonly armiesGroup = new THREE.Group();
+  public readonly merchantsGroup = new THREE.Group();
   private readonly overlaysGroup = new THREE.Group();
   private readonly movePathGroup = new THREE.Group();
   private readonly hoveredRegionBordersGroup = new THREE.Group();
@@ -145,6 +148,19 @@ export class OverviewBoard3D {
   }> = [];
   private readonly roadCenters: Array<{ x: number; z: number; hasBridge: boolean }> = [];
   private readonly armyGroups: Map<string, THREE.Group> = new Map();
+  private readonly merchantGroups: Map<string, THREE.Group> = new Map();
+  private readonly activeMerchantMoves: Map<
+    string,
+    {
+      merchantId: string;
+      path: Coords[];
+      waypoints: THREE.Vector3[];
+      segmentIndex: number;
+      segmentProgress: number;
+      msPerHex: number;
+    }
+  > = new Map();
+  private onAllMerchantsMoveComplete?: () => void;
   private readonly settlementGroups: Map<string, THREE.Group> = new Map();
   private hoveredInteractable: OverviewHoverTarget | null = null;
   private activeHoverOutlines: THREE.Object3D[] = [];
@@ -181,6 +197,14 @@ export class OverviewBoard3D {
   private windTime = 0;
   private windAngleRad = Math.PI * 0.25;
   private windStrength = 1.0;
+  /** Random source for the global-map wind (replaceable for deterministic tests). */
+  public windRandom: () => number = Math.random;
+  private windBaseAngleRad = Math.PI * 0.25;
+  private windTargetAngleRad = Math.PI * 0.25;
+  private windTargetStrength = 1.0;
+  private windBaseStrength = 1.0;
+  private windDirectionTimerSec = 15 + Math.random() * 45;
+  private windStrengthTimerSec = 3 + Math.random() * 6;
   private readonly animatedUnits: THREE.Object3D[] = [];
   private readonly animatedCows: THREE.Object3D[] = [];
   private readonly animatedFlagPivots: THREE.Object3D[] = [];
@@ -226,6 +250,7 @@ export class OverviewBoard3D {
       this.landmarksGroup,
       this.settlementLabelsGroup,
       this.armiesGroup,
+      this.merchantsGroup,
       this.overlaysGroup,
       this.movePathGroup,
       this.hoveredRegionBordersGroup,
@@ -239,6 +264,7 @@ export class OverviewBoard3D {
     this.rebuildLandmarks();
     this.rebuildSettlementLabels();
     this.syncArmies();
+    this.syncMerchants();
     this.buildFogOfWarLayers();
   }
 
@@ -490,10 +516,13 @@ export class OverviewBoard3D {
   } {
     const widthSpacing = this.hexRadius * Math.sqrt(3);
     const heightSpacing = this.hexRadius * 1.5;
-    const minX = -(this.mapWidth - 1) * 0.5 * widthSpacing - this.hexRadius * 1.05;
-    const maxX = (this.mapWidth - 1) * 0.5 * widthSpacing + this.hexRadius * 1.55;
-    const minZ = -(this.mapHeight - 1) * 0.5 * heightSpacing - this.hexRadius * 1.1;
-    const maxZ = (this.mapHeight - 1) * 0.5 * heightSpacing + this.hexRadius * 1.1;
+    // Extend terrain & water heightfield 1.5 hexes outwards beyond the playable hex edges
+    const extraPadX = widthSpacing * 1.5;
+    const extraPadZ = heightSpacing * 1.5;
+    const minX = -(this.mapWidth - 1) * 0.5 * widthSpacing - this.hexRadius * 1.05 - extraPadX;
+    const maxX = (this.mapWidth - 1) * 0.5 * widthSpacing + this.hexRadius * 1.55 + extraPadX;
+    const minZ = -(this.mapHeight - 1) * 0.5 * heightSpacing - this.hexRadius * 1.1 - extraPadZ;
+    const maxZ = (this.mapHeight - 1) * 0.5 * heightSpacing + this.hexRadius * 1.1 + extraPadZ;
     return { minX, maxX, minZ, maxZ };
   }
 
@@ -1325,11 +1354,7 @@ export class OverviewBoard3D {
   public update(deltaMS: number, cameraPos?: THREE.Vector3): void {
     const dt = deltaMS * 0.001;
     this.windTime += dt;
-    this.windAngleRad = Math.PI * 0.25 + Math.sin(this.windTime * 0.22) * 0.35;
-    this.windStrength =
-      0.9 +
-      Math.sin(this.windTime * 0.55) * 0.32 +
-      Math.sin(this.windTime * 1.3) * 0.12;
+    this.updateGlobalWind(dt);
 
     updateTreeWindState(this.windAngleRad, this.windStrength, dt);
     updateOverviewWheatWind(this.windTime, this.windAngleRad, this.windStrength);
@@ -1428,7 +1453,10 @@ export class OverviewBoard3D {
         const dx = p1.x - p0.x;
         const dz = p1.z - p0.z;
         if (dx * dx + dz * dz > 1e-6) {
-          visual.rotation.y = Math.atan2(dx, dz);
+          const yaw = Math.atan2(dx, dz);
+          visual.rotation.y = yaw;
+          const armyState = this.campaign.getArmyById(armyId);
+          if (armyState) armyState.facingYaw = yaw;
         }
         this.groundArmyVisualOnTerrain(visual);
       }
@@ -1439,6 +1467,75 @@ export class OverviewBoard3D {
           this.setArmyVisualMoving(done.visual, false);
         }
         done.onComplete?.();
+      }
+    }
+
+    // Advance simultaneous merchant movement animations along roads
+    if (this.activeMerchantMoves.size > 0) {
+      const completedMerchants: Array<{ merchantId: string; visual?: THREE.Group }> = [];
+      for (const [merchantId, move] of this.activeMerchantMoves.entries()) {
+        const visual = this.merchantGroups.get(merchantId);
+        if (!visual || move.waypoints.length < 2) {
+          completedMerchants.push({ merchantId, visual });
+          continue;
+        }
+
+        move.segmentProgress += deltaMS / Math.max(1, move.msPerHex);
+
+        while (
+          move.segmentProgress >= 1.0 &&
+          move.segmentIndex < move.waypoints.length - 2
+        ) {
+          move.segmentProgress -= 1.0;
+          move.segmentIndex++;
+        }
+
+        if (
+          move.segmentIndex >= move.waypoints.length - 2 &&
+          move.segmentProgress >= 1.0
+        ) {
+          const finalPt = move.waypoints[move.waypoints.length - 1];
+          const finalCoord = move.path[move.path.length - 1];
+          visual.position.copy(finalPt);
+          visual.visible = this.campaign.isHexVisible(finalCoord);
+          visual.userData?.setMoving?.(false);
+          completedMerchants.push({ merchantId, visual });
+          continue;
+        }
+
+        const p0 = move.waypoints[move.segmentIndex];
+        const p1 = move.waypoints[move.segmentIndex + 1];
+        const t = Math.max(0, Math.min(1, move.segmentProgress));
+        const wx = p0.x + (p1.x - p0.x) * t;
+        const wz = p0.z + (p1.z - p0.z) * t;
+        const wy = Math.max(WATER_SURFACE_Y, this.sampleElevationAtWorld(wx, wz));
+        visual.position.set(wx, wy, wz);
+
+        const dx = p1.x - p0.x;
+        const dz = p1.z - p0.z;
+        if (dx * dx + dz * dz > 1e-6) {
+          visual.rotation.y = Math.atan2(dx, dz);
+        }
+        const currCoord = t < 0.5 ? move.path[move.segmentIndex] : move.path[move.segmentIndex + 1];
+        visual.visible = this.campaign.isHexVisible(currCoord);
+      }
+
+      for (const done of completedMerchants) {
+        this.activeMerchantMoves.delete(done.merchantId);
+        done.visual?.userData?.setMoving?.(false);
+      }
+
+      if (this.activeMerchantMoves.size === 0 && this.onAllMerchantsMoveComplete) {
+        const cb = this.onAllMerchantsMoveComplete;
+        this.onAllMerchantsMoveComplete = undefined;
+        cb();
+      }
+    }
+
+    // Drive horse/wheel movement & idle animation on all merchants
+    for (const visual of this.merchantGroups.values()) {
+      if (typeof visual.userData?.updateAnimation === 'function') {
+        (visual.userData.updateAnimation as (dtSec: number) => void)(dt);
       }
     }
   }
@@ -1482,7 +1579,10 @@ export class OverviewBoard3D {
     const dx = waypoints[1].x - waypoints[0].x;
     const dz = waypoints[1].z - waypoints[0].z;
     if (dx * dx + dz * dz > 1e-6) {
-      visual.rotation.y = Math.atan2(dx, dz);
+      const yaw = Math.atan2(dx, dz);
+      visual.rotation.y = yaw;
+      const armyState = this.campaign.getArmyById(armyId);
+      if (armyState) armyState.facingYaw = yaw;
     }
 
     this.setArmyVisualMoving(visual, true);
@@ -1506,26 +1606,200 @@ export class OverviewBoard3D {
     return this.activeArmyMoves.size > 0;
   }
 
+  public isMerchantMoving(merchantId?: string): boolean {
+    if (merchantId) return this.activeMerchantMoves.has(merchantId);
+    return this.activeMerchantMoves.size > 0;
+  }
+
+  public getMerchantCount(): number {
+    return this.merchantGroups.size;
+  }
+
+  private getMerchantWorldPoint(coords: Coords, merchantIndex: number): THREE.Vector3 {
+    const wp = this.hexToWorld(coords.x, coords.y);
+    const hex = this.campaign.getHex(coords);
+    // Offset slightly to the roadside when sharing a settlement hex so the wagon isn't inside the keep
+    let ox = 0;
+    let oz = 0;
+    if (hex?.isSettlement) {
+      const ang = 0.75 + merchantIndex * 1.1;
+      ox = Math.cos(ang) * 0.32;
+      oz = Math.sin(ang) * 0.32;
+    }
+    const wx = wp.x + ox;
+    const wz = wp.z + oz;
+    const wy = Math.max(WATER_SURFACE_Y, this.sampleElevationAtWorld(wx, wz));
+    return new THREE.Vector3(wx, wy, wz);
+  }
+
+  public syncMerchants(): void {
+    this.activeMerchantMoves.clear();
+    this.onAllMerchantsMoveComplete = undefined;
+    this.disposeGroupChildren(this.merchantsGroup);
+    this.merchantGroups.clear();
+
+    this.campaign.merchants.forEach((merchant, idx) => {
+      const visual = createOverviewMerchantModel(idx + 1);
+      const pt = this.getMerchantWorldPoint(merchant.coords, idx);
+      visual.position.copy(pt);
+
+      // Face along the road direction if previousCoords or a road connection is known
+      const hex = this.campaign.getHex(merchant.coords);
+      if (merchant.previousCoords) {
+        const prevWp = this.hexToWorld(merchant.previousCoords.x, merchant.previousCoords.y);
+        const currWp = this.hexToWorld(merchant.coords.x, merchant.coords.y);
+        const dx = currWp.x - prevWp.x;
+        const dz = currWp.z - prevWp.z;
+        if (dx * dx + dz * dz > 1e-6) {
+          visual.rotation.y = Math.atan2(dx, dz);
+        }
+      } else if (hex?.roadConnections && hex.roadConnections.length > 0) {
+        const nextWp = this.hexToWorld(hex.roadConnections[0].x, hex.roadConnections[0].y);
+        const currWp = this.hexToWorld(merchant.coords.x, merchant.coords.y);
+        const dx = nextWp.x - currWp.x;
+        const dz = nextWp.z - currWp.z;
+        if (dx * dx + dz * dz > 1e-6) {
+          visual.rotation.y = Math.atan2(dx, dz);
+        }
+      }
+
+      visual.visible = this.campaign.isHexVisible(merchant.coords);
+      visual.userData = {
+        ...visual.userData,
+        merchantId: merchant.id,
+      };
+      this.merchantsGroup.add(visual);
+      this.merchantGroups.set(merchant.id, visual);
+    });
+  }
+
+  /**
+   * Animates all moving merchants simultaneously along their road paths.
+   */
+  public animateMerchantsSimultaneously(
+    moves: MerchantTurnMove[],
+    options?: {
+      msPerHex?: number;
+      onComplete?: () => void;
+    }
+  ): boolean {
+    this.activeMerchantMoves.clear();
+    this.onAllMerchantsMoveComplete = undefined;
+
+    const msPerHex = Math.max(80, options?.msPerHex ?? 380);
+    let startedCount = 0;
+
+    moves.forEach((move, idx) => {
+      if (move.path.length < 2) return;
+      let visual = this.merchantGroups.get(move.merchantId);
+      if (!visual) {
+        visual = createOverviewMerchantModel(idx + 1);
+        visual.userData = { ...visual.userData, merchantId: move.merchantId };
+        this.merchantsGroup.add(visual);
+        this.merchantGroups.set(move.merchantId, visual);
+      }
+
+      const waypoints = move.path.map((c, stepIdx) => {
+        if (stepIdx === 0 || stepIdx === move.path.length - 1) {
+          return this.getMerchantWorldPoint(c, idx);
+        }
+        const wp = this.hexToWorld(c.x, c.y);
+        const wy = Math.max(WATER_SURFACE_Y, this.sampleElevationAtWorld(wp.x, wp.z));
+        return new THREE.Vector3(wp.x, wy, wp.z);
+      });
+
+      visual.position.copy(waypoints[0]);
+      const dx = waypoints[1].x - waypoints[0].x;
+      const dz = waypoints[1].z - waypoints[0].z;
+      if (dx * dx + dz * dz > 1e-6) {
+        visual.rotation.y = Math.atan2(dx, dz);
+      }
+      visual.visible = this.campaign.isHexVisible(move.path[0]);
+      visual.userData?.setMoving?.(true);
+
+      this.activeMerchantMoves.set(move.merchantId, {
+        merchantId: move.merchantId,
+        path: move.path.map((c) => ({ x: c.x, y: c.y })),
+        waypoints,
+        segmentIndex: 0,
+        segmentProgress: 0,
+        msPerHex,
+      });
+      startedCount++;
+    });
+
+    if (startedCount === 0) {
+      options?.onComplete?.();
+      return false;
+    }
+
+    this.onAllMerchantsMoveComplete = options?.onComplete;
+    return true;
+  }
+
+  /**
+   * Evolves the global-map wind independently of player turns:
+   * - Direction: a new random target direction is chosen at random intervals of 15..60 s and the
+   *   wind turns smoothly toward it (plus a gentle meander).
+   * - Intensity: a new random target strength (calm .. above the strong threshold) is chosen every
+   *   few seconds and approached smoothly, with small gusts on top.
+   */
+  private updateGlobalWind(dt: number): void {
+    const rand = this.windRandom;
+    const strongT = getWindThresholds().strongStrengthThreshold;
+    const maxStrength = strongT + 0.45;
+
+    this.windDirectionTimerSec -= dt;
+    if (this.windDirectionTimerSec <= 0) {
+      const sign = rand() < 0.5 ? -1 : 1;
+      const delta = sign * (Math.PI / 6 + rand() * (Math.PI * 0.85));
+      this.windTargetAngleRad += delta;
+      this.windDirectionTimerSec = 15 + rand() * 45;
+    }
+
+    this.windStrengthTimerSec -= dt;
+    if (this.windStrengthTimerSec <= 0) {
+      this.windTargetStrength = rand() * maxStrength;
+      this.windStrengthTimerSec = 3 + rand() * 9;
+    }
+
+    // Smooth, frame-rate independent approach (turning ~ 0.5/s, strength ~ 0.35/s)
+    const angleK = 1 - Math.exp(-dt * 0.5);
+    const strengthK = 1 - Math.exp(-dt * 0.35);
+    this.windBaseAngleRad += (this.windTargetAngleRad - this.windBaseAngleRad) * angleK;
+    this.windBaseStrength += (this.windTargetStrength - this.windBaseStrength) * strengthK;
+
+    this.windAngleRad = this.windBaseAngleRad + Math.sin(this.windTime * 0.22) * 0.2;
+    const gust = Math.sin(this.windTime * 1.3) * 0.08 * Math.min(1, this.windBaseStrength);
+    this.windStrength = Math.max(0, this.windBaseStrength + gust);
+  }
+
   public updateFlagWindMeshes(overrideStrength?: number): void {
     const strength = overrideStrength ?? this.windStrength;
     const thresholds = getWindThresholds();
-    const calmThreshold = Math.min(0.45, thresholds.mediumStrengthThreshold * 0.45);
-    const tRaw = Math.max(
-      0,
-      Math.min(
-        1,
-        (strength - calmThreshold) /
-          Math.max(0.05, thresholds.mediumStrengthThreshold - calmThreshold)
-      )
-    );
-    // 0 = low/no wind (textile drops along pole into a cone), 1 = above medium wind (extended)
+    // Weighted cloth extension from calm/low wind ("1" / "|\") to strong wind ("|-").
+    // At or above strongStrengthThreshold, extendFactor reaches 1.0 (fully extended horizontally).
+    // Below calmFloor the flag is completely limp; extension ramps up to full at strongStrengthThreshold.
+    const calmFloor = 0.3;
+    const thresholdSpan = Math.max(0.25, thresholds.strongStrengthThreshold - calmFloor);
+    const tRaw = Math.max(0, Math.min(1, (strength - calmFloor) / thresholdSpan));
     const extendFactor = tRaw * tRaw * (3 - 2 * tRaw);
-    const dropFactor = 1 - extendFactor;
+    const droopFactor = 1.0 - extendFactor;
+    const maxDroopRad = (88 * Math.PI) / 180;
+    const droopRad = droopFactor * maxDroopRad;
+
     const freqStrength = Math.min(strength, thresholds.strongStrengthThreshold);
+    const freqScale = 0.8 + strength * 0.45;
+    const t = this.windTime * freqScale;
+    const billowAmp = (0.008 + 0.032 * extendFactor) * Math.sqrt(Math.max(0.15, strength));
+    const rippleAmp = (0.002 + 0.01 * extendFactor) * strength;
 
     for (const pivot of this.animatedFlagPivots) {
+      const armyParent = pivot.parent?.parent;
+      const parentYaw = armyParent?.userData?.armyId ? armyParent.rotation.y : 0;
       pivot.rotation.y =
-        -this.windAngleRad +
+        -this.windAngleRad -
+        parentYaw +
         Math.sin(this.windTime * 2.2) * 0.08 * freqStrength * extendFactor;
     }
 
@@ -1537,30 +1811,32 @@ export class OverviewBoard3D {
       const posAttr = cloth.geometry.getAttribute('position');
       if (!basePositions || !posAttr) continue;
 
-      const halfH = Math.max(0.01, flagHeight * 0.5);
       for (let i = 0; i < posAttr.count; i++) {
         const bx = basePositions[i * 3];
         const by = basePositions[i * 3 + 1];
         const bz = basePositions[i * 3 + 2];
         const u = Math.max(0, Math.min(1, bx / flagWidth));
-        const vNorm = Math.max(-1, Math.min(1, by / halfH));
+        const v = Math.max(0, Math.min(1, by / Math.max(0.01, flagHeight) + 0.5));
+        const weight = Math.pow(u, 1.2);
 
-        // Extended wind-blown wave (active when wind is above medium strength)
-        const wave =
-          Math.sin(u * 5.5 - this.windTime * (4.5 + freqStrength * 4.0) + phase) *
-          0.045 *
-          freqStrength *
-          u;
+        // Weighted gravity droop preserving fabric length: "1" in calm, "|\" in light wind, "|-" at strong threshold+
+        const localDroop = droopRad * (0.82 + 0.18 * u);
+        const cosD = Math.cos(localDroop);
+        const sinD = Math.sin(localDroop);
 
-        // Gravity-draped cone shape along the pole (active when wind is low or none)
-        const droopedX = bx * 0.08 + u * (0.042 - vNorm * 0.014);
-        const droopedY = by * (1 - 0.15 * u) - u * flagWidth * 0.92;
-        const droopedZ =
-          bz + Math.sin(u * Math.PI * 3.0 + phase) * 0.022 * u * (1.1 - vNorm * 0.3);
+        const wave1 = Math.sin(u * 4.5 - 3.2 * t + phase) * billowAmp;
+        const wave2 = Math.sin(u * 9.0 - 5.0 * t + phase * 1.5) * rippleAmp;
+        const drapeFold = Math.sin(u * Math.PI * 3.0) * 0.01 * droopFactor * (1.0 - 0.35 * v);
+        const waveZ = (wave1 + wave2 + drapeFold) * weight;
+        const waveY =
+          -Math.cos(u * 3.0 - 2.8 * t + phase) *
+          (0.003 + 0.008 * extendFactor) *
+          Math.sqrt(Math.max(0.15, strength)) *
+          weight;
 
-        posAttr.setX(i, droopedX * dropFactor + bx * extendFactor);
-        posAttr.setY(i, droopedY * dropFactor + by * extendFactor);
-        posAttr.setZ(i, droopedZ * dropFactor + (bz + wave) * extendFactor);
+        posAttr.setX(i, bx * cosD);
+        posAttr.setY(i, by - bx * sinD + waveY);
+        posAttr.setZ(i, bz + waveZ);
       }
       posAttr.needsUpdate = true;
       cloth.geometry.computeVertexNormals();
@@ -2134,6 +2410,7 @@ export class OverviewBoard3D {
         this.campaign.getFactionBanner(army.ownerPlayerId)
       );
       visual.position.set(pos.x, 0, pos.z);
+      visual.rotation.y = army.facingYaw ?? 0;
       this.groundArmyVisualOnTerrain(visual);
       this.armiesGroup.add(visual);
       this.armyGroups.set(army.id, visual);
@@ -2166,7 +2443,10 @@ export class OverviewBoard3D {
           target.armyId === this.hoveredInteractable.armyId) ||
           (target.kind === 'settlement' &&
             this.hoveredInteractable.kind === 'settlement' &&
-            target.regionId === this.hoveredInteractable.regionId)));
+            target.regionId === this.hoveredInteractable.regionId) ||
+          (target.kind === 'merchant' &&
+            this.hoveredInteractable.kind === 'merchant' &&
+            target.merchantId === this.hoveredInteractable.merchantId)));
     if (same) return;
 
     detachHoverOutlines(this.activeHoverOutlines);
@@ -2176,25 +2456,29 @@ export class OverviewBoard3D {
     const group =
       target.kind === 'army'
         ? this.armyGroups.get(target.armyId)
-        : this.settlementGroups.get(target.regionId);
+        : target.kind === 'settlement'
+          ? this.settlementGroups.get(target.regionId)
+          : this.merchantGroups.get(target.merchantId);
     if (!group) return;
 
     const color = getHoverOutlineColorForOwner(target.kind, target.ownerPlayerId);
-    const thickness = target.kind === 'army' ? 0.028 : 0.04;
+    const thickness =
+      target.kind === 'army' ? 0.028 : target.kind === 'merchant' ? 0.024 : 0.04;
     this.activeHoverOutlines = attachHoverOutlineToGroup(group, color, thickness);
   }
 
   private buildFogOfWarLayers(): void {
     const topLeft = this.hexToWorld(0, 0);
     const bottomRight = this.hexToWorld(this.mapWidth - 1, this.mapHeight - 1);
-    const pad = this.hexRadius * 5.0;
+    // Extend fog-of-war cloud layers far beyond the playable map area into the surrounding void
+    const pad = this.hexRadius * 14.0;
 
     this.fogMapMin.set(topLeft.x - pad, topLeft.z - pad);
     const maxX = bottomRight.x + this.hexRadius * Math.sqrt(3) * 0.5 + pad;
     const maxZ = bottomRight.z + pad;
     this.fogMapSize.set(maxX - this.fogMapMin.x, maxZ - this.fogMapMin.y);
 
-    this.fogMaskTexture = createFogMaskTexture(96);
+    this.fogMaskTexture = createFogMaskTexture(128);
 
     const layerConfigs = [
       {
@@ -2401,7 +2685,12 @@ export class OverviewBoard3D {
       const sprite = new THREE.Sprite(mat);
       sprite.name = `SettlementLabel_${region.id}`;
       sprite.scale.set(2.1, 0.5, 1);
-      const heightAboveSurface = region.settlementTier === 'town' ? 1.65 : 1.35;
+      const heightAboveSurface =
+        region.settlementTier === 'town'
+          ? 2.15
+          : region.settlementTier === 'city'
+            ? 1.95
+            : 1.65;
       sprite.position.set(pos.x, surfaceY + heightAboveSurface, pos.z);
       sprite.renderOrder = 20;
       sprite.raycast = () => {};
@@ -2815,6 +3104,10 @@ export class OverviewBoard3D {
     this.hoveredInteractable = null;
     this.settlementGroups.clear();
     this.disposeGroupChildren(this.armiesGroup);
+    this.activeMerchantMoves.clear();
+    this.onAllMerchantsMoveComplete = undefined;
+    this.disposeGroupChildren(this.merchantsGroup);
+    this.merchantGroups.clear();
     this.disposeGroupChildren(this.landmarksGroup);
     this.disposeGroupChildren(this.coordsGroup);
     this.disposeGroupChildren(this.meadowDecorGroup);

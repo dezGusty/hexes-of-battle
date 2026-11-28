@@ -2,7 +2,8 @@ import * as THREE from 'three';
 
 export type OverviewHoverTarget =
   | { kind: 'army'; armyId: string; ownerPlayerId: string | null }
-  | { kind: 'settlement'; regionId: string; ownerPlayerId: string | null };
+  | { kind: 'settlement'; regionId: string; ownerPlayerId: string | null }
+  | { kind: 'merchant'; merchantId: string; ownerPlayerId: string | null };
 
 const outlineMaterialCache = new Map<string, THREE.MeshBasicMaterial>();
 
@@ -135,9 +136,12 @@ export function detachHoverOutlines(outlines: THREE.Object3D[]): void {
 }
 
 export function getHoverOutlineColorForOwner(
-  kind: 'army' | 'settlement',
+  kind: 'army' | 'settlement' | 'merchant',
   ownerPlayerId: string | null
 ): number {
+  if (kind === 'merchant') {
+    return 0xf5c84c;
+  }
   if (ownerPlayerId === 'player') {
     return kind === 'army' ? 0x7ee8ff : 0xffdf6b;
   }
