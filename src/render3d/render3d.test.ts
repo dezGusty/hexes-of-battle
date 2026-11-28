@@ -5847,7 +5847,7 @@ describe('3D Graphics Engine & Rendering Systems', () => {
 
       const sm = view.sceneManager as any;
       expect(sm.cameraPitch).toBeCloseTo(Math.PI * 0.32 - 0.2, 5);
-      expect(sm.cameraDistance).toBeCloseTo(16.0, 5);
+      expect(sm.cameraDistance).toBeCloseTo(14.0, 5);
       expect(sm.cameraTarget.z).toBeCloseTo(1.5, 5);
 
       // Resetting camera preserves the battle map defaults
@@ -5856,11 +5856,54 @@ describe('3D Graphics Engine & Rendering Systems', () => {
       view.sceneManager.panCamera(3, -4);
       view.sceneManager.resetCamera();
       expect(sm.cameraPitch).toBeCloseTo(Math.PI * 0.32 - 0.2, 5);
-      expect(sm.cameraDistance).toBeCloseTo(16.0, 5);
+      expect(sm.cameraDistance).toBeCloseTo(14.0, 5);
       expect(sm.cameraTarget.x).toBeCloseTo(0, 5);
       expect(sm.cameraTarget.z).toBeCloseTo(1.5, 5);
 
       view.destroy();
+    });
+
+    it('should flip terrain & damage tooltips to the left past 75% screen width and double their size on narrow displays', async () => {
+      const { Texture } = await import('pixi.js');
+      const hexMap = new HexMap(10, 7);
+      const battle = new Battle(hexMap);
+      battle.initializeToSize(10, 7);
+      const settings = new BattleSettings();
+      const fakeSheet: any = {
+        textures: {
+          'panel.png': Texture.WHITE,
+          'progress_bg.png': Texture.WHITE,
+          'thin_panel_semitransparent.png': Texture.WHITE,
+        },
+      };
+      const hud = new BattleHud2D({ uiSheet: fakeSheet, softCursorTextures: {} } as any, settings, battle);
+      hud.initialize({
+        onZoomIn: () => {},
+        onZoomOut: () => {},
+        onZoomSliderUpdate: () => {},
+        onNextTurn: () => {},
+        onNextUnit: () => {},
+        onReset: () => {},
+        onRest: () => {},
+      });
+
+      // Wide-screen (1920x1080): scale 1.0, items <= 75% display to the right, items > 75% flip to the left
+      hud.resize(1920, 1080);
+      expect(hud.terrainTooltip!.displayScale).toBe(1);
+      expect(hud.damagePreviewTooltip!.displayScale).toBe(1);
+
+      hud.showTerrainTooltip({ x: 2, y: 2 }, 500, 400);
+      expect(hud.terrainTooltip!.container.position.x).toBeGreaterThan(500);
+
+      hud.showTerrainTooltip({ x: 8, y: 2 }, 1500, 400); // 1500 > 1920 * 0.75 (1440)
+      expect(hud.terrainTooltip!.container.position.x).toBeLessThan(1500);
+
+      // Narrow-screen (412x915 mobile portrait): tooltips double in size (scale 2.0)
+      hud.resize(412, 915);
+      expect(hud.terrainTooltip!.displayScale).toBe(2);
+      expect(hud.damagePreviewTooltip!.displayScale).toBe(2);
+      expect(hud.terrainTooltip!.container.scale.x).toBe(2);
+      expect(hud.damagePreviewTooltip!.container.scale.x).toBe(2);
     });
   });
 });

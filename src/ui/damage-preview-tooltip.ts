@@ -57,6 +57,7 @@ export class DamagePreviewTooltip {
 
   public readonly panelWidth: number = 320;
   public panelHeight: number = 175;
+  public displayScale: number = 1;
 
   constructor(parent?: Container, private uiSheet?: Spritesheet) {
     this.container.alpha = 0.84;
@@ -212,24 +213,45 @@ export class DamagePreviewTooltip {
     return this.container.visible;
   }
 
+  public setDisplayScale(scale: number): void {
+    this.displayScale = scale;
+    this.container.scale.set(scale);
+  }
+
+  public getEffectiveWidth(): number {
+    return this.panelWidth * (this.displayScale || 1);
+  }
+
+  public getEffectiveHeight(): number {
+    return this.panelHeight * (this.displayScale || 1);
+  }
+
   public setPosition(
     anchorX: number,
     anchorY: number,
     screenWidth: number = 1920,
     screenHeight: number = 1080
   ): void {
-    let posX = anchorX + 20;
-    let posY = anchorY - Math.floor(this.panelHeight / 2);
+    const scale = this.displayScale || 1;
+    const effectiveWidth = this.panelWidth * scale;
+    const effectiveHeight = this.panelHeight * scale;
+    const offset = Math.round(20 * scale);
 
-    if (posX + this.panelWidth > screenWidth - 12) {
-      posX = anchorX - this.panelWidth - 20;
+    let posX =
+      anchorX > screenWidth * 0.75
+        ? anchorX - effectiveWidth - offset
+        : anchorX + offset;
+    let posY = anchorY - Math.floor(effectiveHeight / 2);
+
+    if (posX + effectiveWidth > screenWidth - 12) {
+      posX = anchorX - effectiveWidth - offset;
     }
     if (posX < 12) {
       posX = 12;
     }
 
-    if (posY + this.panelHeight > screenHeight - 12) {
-      posY = screenHeight - this.panelHeight - 12;
+    if (posY + effectiveHeight > screenHeight - 12) {
+      posY = screenHeight - effectiveHeight - 12;
     }
     if (posY < 12) {
       posY = 12;

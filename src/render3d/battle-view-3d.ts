@@ -109,9 +109,9 @@ export class BattleView3D {
 
     this.sceneManager = new ThreeSceneManager(container, sharedRendererHost, {
       internalResolutionScaling: this.settings.internalResolutionScaling,
-      // Tilt camera up by 2 clicks (-0.1 each), zoom in by 1 click (-2.0), and shift slightly south (+Z, same as 's')
+      // Tilt camera up by 2 clicks (-0.1 each), zoom in by 2 clicks (-4.0 total), and shift slightly south (+Z, same as 's')
       initialPitch: Math.PI * 0.32 - 0.2,
-      initialDistance: 16.0,
+      initialDistance: 14.0,
       initialTarget: { x: 0, y: 0, z: 1.5 },
     });
     this.sceneManager.setSkyboxTheme(this.battle.getMajorTerrainType());
@@ -994,7 +994,11 @@ export class BattleView3D {
       if (preview) {
         const worldPos = this.hexBoard.hexToWorldWithElevation(this.hoveredHex.x, this.hoveredHex.y, true);
         const screenPos = this.sceneManager.projectToScreen(worldPos);
-        this.hud?.showDamagePreview?.(preview, screenPos.x, screenPos.y);
+        const stagePos =
+          typeof this.getStageCoords === 'function'
+            ? this.getStageCoords(screenPos.x, screenPos.y)
+            : screenPos;
+        this.hud?.showDamagePreview?.(preview, stagePos.x, stagePos.y);
       }
     }
   }
@@ -1006,7 +1010,11 @@ export class BattleView3D {
     }
     const worldPos = this.hexBoard.hexToWorldWithElevation(this.hoveredHex.x, this.hoveredHex.y, true);
     const screenPos = this.sceneManager.projectToScreen(worldPos);
-    this.hud?.showTerrainTooltip?.(this.hoveredHex, screenPos.x, screenPos.y);
+    const stagePos =
+      typeof this.getStageCoords === 'function'
+        ? this.getStageCoords(screenPos.x, screenPos.y)
+        : screenPos;
+    this.hud?.showTerrainTooltip?.(this.hoveredHex, stagePos.x, stagePos.y);
   }
 
   public resize(width: number, height: number): void {

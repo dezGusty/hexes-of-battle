@@ -107,6 +107,8 @@ export class BattleHud2D {
   public autoBattlePersonality: CPUPersonalityType = CPUPersonalityType.DEFENSIVE;
   private screenWidth: number = UnitStatsPanel.NATIVE_WIDTH;
   private screenHeight: number = UnitStatsPanel.NATIVE_HEIGHT;
+  private stageWidth: number = UnitStatsPanel.NATIVE_WIDTH;
+  private stageHeight: number = UnitStatsPanel.NATIVE_HEIGHT;
   private armyNames: [string, string] = [
     "The Count of Ekkina",
     "Knights of the Grand Duke"
@@ -214,6 +216,15 @@ export class BattleHud2D {
     const minScale = Math.min(scaleX, scaleY) || 1;
     const stageW = this.screenWidth / minScale;
     const stageH = this.screenHeight / minScale;
+    this.stageWidth = stageW;
+    this.stageHeight = stageH;
+
+    // Double tooltip size (font & panel) on narrow displays for legibility
+    const isNarrowScreen =
+      this.screenWidth < 1200 || this.screenWidth / Math.max(1, this.screenHeight) < 1.35;
+    const tooltipScale = isNarrowScreen ? 2.0 : 1.0;
+    this.damagePreviewTooltip?.setDisplayScale(tooltipScale);
+    this.terrainTooltip?.setDisplayScale(tooltipScale);
 
     const topLayout = this.topSidePanel?.centerInViewport(stageW);
     if (topLayout) {
@@ -934,11 +945,14 @@ export class BattleHud2D {
   }
 
   public showDamagePreview(preview: DamagePreviewResult, anchorX: number, anchorY: number): void {
-    this.damagePreviewTooltip?.show(preview, anchorX, anchorY, this.screenWidth, this.screenHeight);
+    this.damagePreviewTooltip?.show(preview, anchorX, anchorY, this.stageWidth, this.stageHeight);
     if (this.terrainTooltip?.isVisible() && this.damagePreviewTooltip?.isVisible()) {
+      const gap = Math.round(8 * (this.damagePreviewTooltip.displayScale || 1));
       const minTopY =
-        this.damagePreviewTooltip.container.position.y + this.damagePreviewTooltip.panelHeight + 8;
-      this.terrainTooltip.setPosition(anchorX, anchorY, this.screenWidth, this.screenHeight, minTopY);
+        this.damagePreviewTooltip.container.position.y +
+        this.damagePreviewTooltip.getEffectiveHeight() +
+        gap;
+      this.terrainTooltip.setPosition(anchorX, anchorY, this.stageWidth, this.stageHeight, minTopY);
     }
   }
 
@@ -951,9 +965,11 @@ export class BattleHud2D {
     const terrainType = this.battle.getTerrainAt(coords);
     const info = buildTerrainTooltipInfo(terrainType, this.battle.combatConfig);
     const minTopY = this.damagePreviewTooltip?.isVisible()
-      ? this.damagePreviewTooltip.container.position.y + this.damagePreviewTooltip.panelHeight + 8
+      ? this.damagePreviewTooltip.container.position.y +
+        this.damagePreviewTooltip.getEffectiveHeight() +
+        Math.round(8 * (this.damagePreviewTooltip.displayScale || 1))
       : undefined;
-    this.terrainTooltip.show(info, anchorX, anchorY, this.screenWidth, this.screenHeight, minTopY);
+    this.terrainTooltip.show(info, anchorX, anchorY, this.stageWidth, this.stageHeight, minTopY);
   }
 
   public hideTerrainTooltip(): void {
