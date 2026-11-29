@@ -104,6 +104,8 @@ export interface OverviewMerchant {
   previousCoords?: Coords | null;
   movementPoints: number;
   maxMovementPoints: number;
+  /** Set when a merchant stops adjacent to a settlement so it chooses a direction next turn */
+  needsDirectionChoice?: boolean;
 }
 
 export interface OverviewArmy {

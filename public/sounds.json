@@ -38,6 +38,15 @@
     ],
     "merchant_movement": [
       "merchant_horse_steps.ogg"
+    ],
+    "settlement_town_loop": [
+      "settlement_town_loop.ogg"
+    ],
+    "settlement_village_loop": [
+      "settlement_village_loop.ogg"
+    ],
+    "player_turn_start": [
+      "war_drum.ogg"
     ]
   },
   "unitMovementSounds": {
@@ -92,6 +101,9 @@
     "ARMY_SELECT_OWN": "army_select_own",
     "ARMY_SELECT_ENEMY": "army_select_enemy",
     "MERCHANT_MOVE": "merchant_movement",
+    "SETTLEMENT_TOWN_LOOP": "settlement_town_loop",
+    "SETTLEMENT_VILLAGE_LOOP": "settlement_village_loop",
+    "PLAYER_TURN_START": "player_turn_start",
     "BATTLE_MUSIC": "track_dark_whispers"
   },
   "ui": {

@@ -1382,6 +1382,10 @@ export class OverviewBoard3D {
 
     // Subtle idle breathing/bobbing/sway for overview units (or skeletal mixer if rigged)
     for (const unit of this.animatedUnits) {
+      // Sleep animations for hidden/fogged overview armies
+      if (!unit.visible || (unit.parent && !unit.parent.visible)) {
+        continue;
+      }
       if (typeof unit.userData.updateAnimation === 'function') {
         (unit.userData.updateAnimation as (delta: number) => void)(dt);
         continue;

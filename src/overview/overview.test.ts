@@ -1677,6 +1677,25 @@ describe('Overview Map Phase 4: OverviewScene3D, Battle Handoff & Campaign Victo
       expect(prevented).toBe(true);
       expect(menuVisible).toBe(true);
 
+      // When merchantPanel is open, pressing Escape closes merchantPanel instead of toggling menuPanel
+      menuVisible = false;
+      const player = campaign.getPlayer('player')!;
+      hud.merchantPanel.show(player);
+      expect(hud.merchantPanel.isVisible()).toBe(true);
+      prevented = false;
+      for (const fn of listeners.get('keydown') ?? []) {
+        fn({
+          key: 'Escape',
+          defaultPrevented: false,
+          preventDefault: () => {
+            prevented = true;
+          },
+        });
+      }
+      expect(prevented).toBe(true);
+      expect(hud.merchantPanel.isVisible()).toBe(false);
+      expect(menuVisible).toBe(false);
+
       hud.destroy();
       view.destroy();
     } finally {
@@ -3178,8 +3197,13 @@ describe('Overview Map Phase 4: OverviewScene3D, Battle Handoff & Campaign Victo
     const oppositeRegion = campaign.regions.find(
       (r) => r.gridCoords.x === 1 && r.gridCoords.y === 1
     )!;
-    expect(campaign.merchants[0].coords).toEqual(playerRegion.settlementCoords);
-    expect(campaign.merchants[1].coords).toEqual(oppositeRegion.settlementCoords);
+    // Merchants sit adjacent to settlements (not on the settlement hex itself) and are flagged to choose direction next turn
+    expect(campaign.merchants[0].coords).not.toEqual(playerRegion.settlementCoords);
+    expect(HexMap.getHexDistance(campaign.merchants[0].coords, playerRegion.settlementCoords!)).toBe(1);
+    expect(campaign.merchants[0].needsDirectionChoice).toBe(true);
+    expect(campaign.merchants[1].coords).not.toEqual(oppositeRegion.settlementCoords);
+    expect(HexMap.getHexDistance(campaign.merchants[1].coords, oppositeRegion.settlementCoords!)).toBe(1);
+    expect(campaign.merchants[1].needsDirectionChoice).toBe(true);
     expect(campaign.hasMerchantInPlayerRegion('player')).toBe(true);
 
     // 3. 3D merchant wagon + horse model has canopy, 4 spoked wheels, horse, and movement animation
@@ -3430,5 +3454,146 @@ describe('Overview Map Phase 4: OverviewScene3D, Battle Handoff & Campaign Victo
     expect(hud.merchantButton.container.x).toBe(1390 + (2560 - 1920));
 
     hud.destroy();
+  });
+
+  it('stops merchants on hexes adjacent to settlements with needsDirectionChoice and passes through settlement next turn if chosen', () => {
+    const campaign = new OverviewCampaign(createStarterOverviewMap(321345));
+    const settlementRegion = campaign.regions.find((r) => {
+      if (!r.settlementCoords) return false;
+      const sh = campaign.getHex(r.settlementCoords);
+      return Boolean(sh && (sh.roadConnections?.length ?? 0) >= 2);
+    })!;
+    expect(settlementRegion).toBeDefined();
+    const settlement = settlementRegion.settlementCoords!;
+    const exits = campaign.getHex(settlement)!.roadConnections!;
+    expect(exits.length).toBeGreaterThanOrEqual(2);
+
+    // Find a road hex 2 steps away from the settlement along exits[0]
+    const exit0 = exits[0];
+    const exit0Hex = campaign.getHex(exit0)!;
+    const approachHex = (exit0Hex.roadConnections ?? []).find(
+      (c) => c.x !== settlement.x || c.y !== settlement.y
+    )!;
+    expect(approachHex).toBeDefined();
+    const approachHexObj = campaign.getHex(approachHex)!;
+    const behindApproach = (approachHexObj.roadConnections ?? []).find(
+      (c) => c.x !== exit0.x || c.y !== exit0.y
+    );
+
+    // Place merchant_0 approaching the settlement from approachHex with 3 MP
+    const merchant = campaign.merchants[0];
+    merchant.coords = { ...approachHex };
+    merchant.previousCoords = behindApproach ? { ...behindApproach } : null;
+    merchant.needsDirectionChoice = false;
+    merchant.maxMovementPoints = 3;
+
+    // Turn 1: merchant moves onto exit0 (adjacent to settlement) and stops for the turn with needsDirectionChoice = true
+    const turn1Moves = campaign.moveMerchantsTurn(() => 0.0);
+    const m1 = turn1Moves.find((m) => m.merchantId === merchant.id)!;
+    expect(merchant.coords).toEqual(exit0);
+    expect(campaign.getHex(merchant.coords)?.isSettlement).toBeFalsy();
+    expect(merchant.needsDirectionChoice).toBe(true);
+    // Should never enter settlement on the stopping turn
+    expect(m1.path.some((p) => p.x === settlement.x && p.y === settlement.y)).toBe(false);
+
+    // Turn 2: choose exits[1] (passes through settlement) by picking rng = 0.99
+    const turn2Moves = campaign.moveMerchantsTurn(() => 0.99);
+    const m2 = turn2Moves.find((m) => m.merchantId === merchant.id)!;
+    expect(m2.path.some((p) => p.x === settlement.x && p.y === settlement.y)).toBe(true);
+    expect(campaign.getHex(merchant.coords)?.isSettlement).toBeFalsy();
+
+    // Also test choosing exits[0] (away from settlement without entering settlement)
+    merchant.coords = { ...exit0 };
+    merchant.previousCoords = { ...approachHex };
+    merchant.needsDirectionChoice = true;
+    const turn3Moves = campaign.moveMerchantsTurn(() => 0.0);
+    const m3 = turn3Moves.find((m) => m.merchantId === merchant.id)!;
+    expect(m3.path.some((p) => p.x === settlement.x && p.y === settlement.y)).toBe(false);
+    expect(campaign.getHex(merchant.coords)?.isSettlement).toBeFalsy();
+  });
+
+  it('loops settlement_town_loop.ogg for towns and settlement_village_loop.ogg for villages while selected, and stops on deselect/exit', async () => {
+    const played: Array<{ cat: SoundCategory; type: SoundType; opts: any }> = [];
+    const stopped: Array<{ cat: SoundCategory; type?: SoundType }> = [];
+    const mockSoundSystem = {
+      play: (cat: SoundCategory, type: SoundType, opts?: any) => {
+        played.push({ cat, type, opts });
+      },
+      stop: (cat: SoundCategory, type?: SoundType) => {
+        stopped.push({ cat, type });
+      },
+    };
+
+    const scene = new OverviewScene3D();
+    const mockHost: any = {
+      canvas: {
+        style: {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 1920, height: 1080 }),
+      },
+      renderer: {
+        setSize: () => {},
+        render: () => {},
+        setPixelRatio: () => {},
+        setClearColor: () => {},
+      },
+      hasRealWebGL: false,
+      dispose: () => {},
+    };
+    await scene.enter({
+      app: { stage: { x: 0, y: 0, scale: { x: 1, y: 1 } } } as any,
+      stage: { x: 0, y: 0, scale: { x: 1, y: 1 } } as any,
+      eventBus: { emit: () => {}, on: () => {}, off: () => {} } as any,
+      settings: new BattleSettings(),
+      templates: {},
+      soundSystem: mockSoundSystem as any,
+      assets: { softCursorTextures: {} } as any,
+      getThreeRendererHost: () => mockHost,
+    } as any);
+
+    const townRegion = scene.campaign!.regions.find((r) => r.settlementCoords)!;
+    const villageRegion = scene.campaign!.regions.find(
+      (r) => r.id !== townRegion.id && r.settlementCoords
+    )!;
+    townRegion.settlementTier = 'town';
+    villageRegion.settlementTier = 'village';
+
+    // Select town -> loops SETTLEMENT_TOWN_LOOP
+    scene.handleSelectHex(townRegion.settlementCoords!, 'settlement');
+    expect(played).toContainEqual({
+      cat: SoundCategory.SOUND,
+      type: SoundType.SETTLEMENT_TOWN_LOOP,
+      opts: { loop: true },
+    });
+
+    // Switch to village -> stops town loop and loops SETTLEMENT_VILLAGE_LOOP
+    scene.handleSelectHex(villageRegion.settlementCoords!, 'settlement');
+    expect(stopped).toContainEqual({
+      cat: SoundCategory.SOUND,
+      type: SoundType.SETTLEMENT_TOWN_LOOP,
+    });
+    expect(played).toContainEqual({
+      cat: SoundCategory.SOUND,
+      type: SoundType.SETTLEMENT_VILLAGE_LOOP,
+      opts: { loop: true },
+    });
+
+    // Select a non-settlement hex -> stops village loop
+    const plainHex = scene.campaign!.hexes.flat().find((h) => !h.isSettlement)!;
+    scene.handleSelectHex(plainHex.coords, 'other');
+    expect(stopped).toContainEqual({
+      cat: SoundCategory.SOUND,
+      type: SoundType.SETTLEMENT_VILLAGE_LOOP,
+    });
+
+    // Select town again, then exit scene -> stops town loop on exit
+    stopped.length = 0;
+    scene.handleSelectHex(townRegion.settlementCoords!, 'settlement');
+    scene.exit();
+    expect(stopped).toContainEqual({
+      cat: SoundCategory.SOUND,
+      type: SoundType.SETTLEMENT_TOWN_LOOP,
+    });
   });
 });

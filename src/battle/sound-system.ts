@@ -217,6 +217,9 @@ export class PixiSoundSystem implements ISoundSystem {
       [SoundType.SWORD, defaultEvents[SoundType.SWORD] ?? 'sword'],
       [SoundType.ARROW, defaultEvents[SoundType.ARROW] ?? 'arrow'],
       [SoundType.STONE, defaultEvents[SoundType.STONE] ?? 'stone'],
+      [SoundType.SETTLEMENT_TOWN_LOOP, defaultEvents[SoundType.SETTLEMENT_TOWN_LOOP] ?? 'settlement_town_loop'],
+      [SoundType.SETTLEMENT_VILLAGE_LOOP, defaultEvents[SoundType.SETTLEMENT_VILLAGE_LOOP] ?? 'settlement_village_loop'],
+      [SoundType.PLAYER_TURN_START, defaultEvents[SoundType.PLAYER_TURN_START] ?? 'player_turn_start'],
       [SoundType.BATTLE_MUSIC, defaultEvents[SoundType.BATTLE_MUSIC] ?? 'track_dark_whispers'],
     ]);
 
@@ -767,7 +770,14 @@ export class PixiSoundSystem implements ISoundSystem {
       const finalVolume = volume ?? this.settings?.sound.soundVolume ?? 0.75;
       const finalSpeed = speed ?? (fluctuate ? (0.9 + Math.random() * 0.2) : 1.0);
       try {
-        sound.play(soundName, { speed: finalSpeed, volume: finalVolume });
+        const playOptions: { speed: number; volume: number; loop?: boolean } = {
+          speed: finalSpeed,
+          volume: finalVolume,
+        };
+        if (loop !== undefined) {
+          playOptions.loop = loop;
+        }
+        sound.play(soundName, playOptions);
       } catch (err) {
         console.warn(`[PixiSoundSystem] Failed to play sound '${soundName}':`, err);
       }

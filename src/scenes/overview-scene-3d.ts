@@ -96,6 +96,7 @@ export class OverviewScene3D implements Scene {
           },
           onSelectSettlement: (regionId) => {
             if (this.campaign) {
+              this.startSettlementLoop(regionId);
               this.hud?.settlementPanel.show(this.campaign, regionId);
             }
           },
@@ -103,6 +104,7 @@ export class OverviewScene3D implements Scene {
             if (this.isMerchantsTurn || !this.campaign?.hasMerchantInPlayerRegion('player')) {
               return;
             }
+            this.stopSettlementLoop();
             playUISound('click');
             const player = this.campaign.getPlayer('player');
             if (player) {
@@ -269,10 +271,41 @@ export class OverviewScene3D implements Scene {
     }
   }
 
+  private activeSettlementLoopSound: SoundType | null = null;
+  private activeSettlementLoopRegionId: string | null = null;
+
+  private startSettlementLoop(regionId: string): void {
+    const region = this.campaign?.getRegionById(regionId);
+    const tier = region?.settlementTier ?? 'village';
+    const soundType =
+      tier === 'town' || tier === 'city'
+        ? SoundType.SETTLEMENT_TOWN_LOOP
+        : SoundType.SETTLEMENT_VILLAGE_LOOP;
+    if (
+      this.activeSettlementLoopSound === soundType &&
+      this.activeSettlementLoopRegionId === regionId
+    ) {
+      return;
+    }
+    this.stopSettlementLoop();
+    this.context?.soundSystem?.play(SoundCategory.SOUND, soundType, { loop: true });
+    this.activeSettlementLoopSound = soundType;
+    this.activeSettlementLoopRegionId = regionId;
+  }
+
+  private stopSettlementLoop(): void {
+    if (this.activeSettlementLoopSound) {
+      this.context?.soundSystem?.stop(SoundCategory.SOUND, this.activeSettlementLoopSound);
+      this.activeSettlementLoopSound = null;
+      this.activeSettlementLoopRegionId = null;
+    }
+  }
+
   public handleSelectHex(coords: Coords, focusKind?: OverviewSelectionKind): void {
     if (this.isMerchantsTurn) return;
     const army = this.campaign?.getArmyAt(coords);
     if (army && focusKind !== 'settlement') {
+      this.stopSettlementLoop();
       const soundType =
         army.ownerPlayerId === 'player'
           ? SoundType.ARMY_SELECT_OWN
@@ -280,6 +313,12 @@ export class OverviewScene3D implements Scene {
       this.context?.soundSystem?.play(SoundCategory.SOUND, soundType, false);
     } else if (focusKind === 'settlement') {
       playUISound('click');
+      const hex = this.campaign?.getHex(coords);
+      if (hex?.regionId) {
+        this.startSettlementLoop(hex.regionId);
+      }
+    } else {
+      this.stopSettlementLoop();
     }
     this.hud?.showSelectionAtHex(coords, focusKind);
   }
@@ -497,6 +536,7 @@ export class OverviewScene3D implements Scene {
   }
 
   public exit(): void {
+    this.stopSettlementLoop();
     this.view?.destroy();
     this.view = undefined;
     this.hud?.destroy();

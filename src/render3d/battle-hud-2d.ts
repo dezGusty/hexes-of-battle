@@ -20,6 +20,7 @@ import { DamagePreviewTooltip } from "../ui/damage-preview-tooltip";
 import { buildTerrainTooltipInfo, TerrainTooltip } from "../ui/terrain-tooltip";
 import { TurnChangeCollection } from "../ui/turn-change-display";
 import { PostBattlePanel } from "../ui/post-battle-panel";
+import { BattleLogPanel } from "../ui/battle-log-panel";
 
 import { BattleSaveEntry, SaveManager } from "../battle/save-manager";
 import { setActiveUISoundSystem } from "../battle/ui-sounds";
@@ -84,6 +85,7 @@ export class BattleHud2D {
   public postBattlePanel?: PostBattlePanel;
   public unitStats?: UnitStatsPanel;
   public enemyStats?: EnemyStatsPanel;
+  public battleLogPanel?: BattleLogPanel;
   public damagePreviewTooltip?: DamagePreviewTooltip;
   public terrainTooltip?: TerrainTooltip;
   public onShowEnemyStats?: (creature: Creature) => void;
@@ -182,6 +184,8 @@ export class BattleHud2D {
     this.terrainTooltip = new TerrainTooltip(this.uiPlusRenderGroup, this.assets.uiSheet);
     this.terrainTooltip.hide();
 
+    this.battleLogPanel = new BattleLogPanel(this.uiPlusRenderGroup, this.battle.battleLog);
+
     this.initializeCommonControls(events);
     if (this.unitStats && this.commonControls) {
       this.unitStats.bindCommonControls(this.commonControls);
@@ -247,11 +251,16 @@ export class BattleHud2D {
 
     if (this.unitStats) {
       this.unitStats.layoutForScreenSize(this.screenWidth, this.screenHeight);
-    } else if (this.commonControls && typeof this.commonControls.setPanelOrigin === 'function') {
-      this.commonControls.setPanelOrigin(
-        Math.round((stageW - 1840) / 2),
-        Math.round(stageH - 140 - UnitStatsPanel.BOTTOM_MARGIN)
+      this.battleLogPanel?.layoutAboveUnitStats(
+        this.unitStats.window.x,
+        this.unitStats.window.y,
+        1840
       );
+    } else if (this.commonControls && typeof this.commonControls.setPanelOrigin === 'function') {
+      const originX = Math.round((stageW - 1840) / 2);
+      const originY = Math.round(stageH - 140 - UnitStatsPanel.BOTTOM_MARGIN);
+      this.commonControls.setPanelOrigin(originX, originY);
+      this.battleLogPanel?.layoutAboveUnitStats(originX, originY, 1840);
     }
   }
 
@@ -1032,6 +1041,11 @@ export class BattleHud2D {
       return true;
     }
 
+    // Battle Log toggle button & collapsible panel
+    if (this.battleLogPanel?.containsPoint(stageX, stageY)) {
+      return true;
+    }
+
     // Unit stats panel (combined with abilities, perks, and common actions)
     if (this.unitStats?.isVisible() && this.unitStats.containsPoint(stageX, stageY)) {
       return true;
@@ -1241,6 +1255,7 @@ export class BattleHud2D {
   public destroy(): void {
     this.postBattlePanel?.destroy();
     this.battleMenuPanel?.destroy();
+    this.battleLogPanel?.destroy();
     this.targetAcquirementBanner?.destroy({ children: true });
     this.versionText?.destroy();
     this.container.removeChildren();

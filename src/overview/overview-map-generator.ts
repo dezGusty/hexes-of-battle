@@ -1175,24 +1175,63 @@ export function createStarterOverviewMap(
     }
   }
 
+  const getGenHex = (c: Coords): OverviewHex | undefined =>
+    generated.hexes[c.y]?.[c.x];
+  const pickSettlementAdjacentSpawnHex = (region: RegionState): Coords | null => {
+    const settlement = region.settlementCoords;
+    if (!settlement) return null;
+    const settlementHex = getGenHex(settlement);
+    const roadNeighbors = (settlementHex?.roadConnections ?? []).filter((c) => {
+      const h = getGenHex(c);
+      return Boolean(h && !h.isSettlement);
+    });
+    const inRegionRoad = roadNeighbors.find(
+      (c) => getGenHex(c)?.regionId === region.id
+    );
+    if (inRegionRoad) return { ...inRegionRoad };
+    if (roadNeighbors.length > 0) return { ...roadNeighbors[0] };
+
+    const anyNeighbors = HexMap.getNeighboursInBounds(
+      settlement,
+      generated.mapWidth,
+      generated.mapHeight
+    ).filter((c) => {
+      const h = getGenHex(c);
+      return Boolean(h && !h.isSettlement && h.terrain !== 'water' && h.terrain !== 'mountain');
+    });
+    const inRegionNeighbor = anyNeighbors.find(
+      (c) => getGenHex(c)?.regionId === region.id
+    );
+    if (inRegionNeighbor) return { ...inRegionNeighbor };
+    return anyNeighbors.length > 0 ? { ...anyNeighbors[0] } : { ...settlement };
+  };
+
   const initialMerchants: OverviewMerchant[] = [];
   if (playerRegion?.settlementCoords) {
-    initialMerchants.push({
-      id: 'merchant_0',
-      coords: { ...playerRegion.settlementCoords },
-      previousCoords: null,
-      movementPoints: merchantMovePoints,
-      maxMovementPoints: merchantMovePoints,
-    });
+    const spawnCoords = pickSettlementAdjacentSpawnHex(playerRegion);
+    if (spawnCoords) {
+      initialMerchants.push({
+        id: 'merchant_0',
+        coords: spawnCoords,
+        previousCoords: null,
+        movementPoints: merchantMovePoints,
+        maxMovementPoints: merchantMovePoints,
+        needsDirectionChoice: true,
+      });
+    }
   }
   if (oppositeRegion?.settlementCoords) {
-    initialMerchants.push({
-      id: 'merchant_1',
-      coords: { ...oppositeRegion.settlementCoords },
-      previousCoords: null,
-      movementPoints: merchantMovePoints,
-      maxMovementPoints: merchantMovePoints,
-    });
+    const spawnCoords = pickSettlementAdjacentSpawnHex(oppositeRegion);
+    if (spawnCoords) {
+      initialMerchants.push({
+        id: 'merchant_1',
+        coords: spawnCoords,
+        previousCoords: null,
+        movementPoints: merchantMovePoints,
+        maxMovementPoints: merchantMovePoints,
+        needsDirectionChoice: true,
+      });
+    }
   }
   generated.merchants = initialMerchants;
 

@@ -439,6 +439,9 @@ export class BattleScene3D implements Scene {
     }
     this.view.showTurnBanner(0, 0);
     this.hud.showTurnBanner(0, 0);
+    if (this.battle.army_control[0] === ArmyControlType.PLAYER) {
+      this.soundSystem.play(SoundCategory.SOUND, SoundType.PLAYER_TURN_START, false);
+    }
 
     const active = this.battle.getActiveCreature();
     if (active) {
@@ -492,6 +495,9 @@ export class BattleScene3D implements Scene {
     this.battle.hookNextTurn = (turnNum, armyIdx) => {
       this.view.showTurnBanner(turnNum, armyIdx);
       this.hud.showTurnBanner(turnNum, armyIdx);
+      if (this.battle.army_control[armyIdx] === ArmyControlType.PLAYER) {
+        this.soundSystem.play(SoundCategory.SOUND, SoundType.PLAYER_TURN_START, false);
+      }
       if (!this.battle.isCurrentTurnAI()) {
         this.battle.selectNextUnitAndGetIndex();
       }

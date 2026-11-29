@@ -5355,9 +5355,16 @@ describe('3D Graphics Engine & Rendering Systems', () => {
       expect(nodeNames).toContain('Shield');
       expect(nodeNames).toContain('weaponSocket');
       expect(nodeNames).toContain('shieldSocket');
+
+      // Baked to 1 single atlas material and 1 primitive per mesh
+      expect(gltf.materials.length).toBe(1);
+      for (const m of gltf.meshes ?? []) {
+        expect(m.primitives.length).toBe(1);
+        expect(m.primitives[0].material).toBe(0);
+      }
     });
 
-    it('should provide rigged GLBs for archer, crossbowman, swordsman, maceman, and armored knight with animations and COLOR_0 masks', async () => {
+    it('should provide rigged GLBs for archer, crossbowman, swordsman, maceman, and armored knight with animations, single baked atlas material, and COLOR_0 masks', async () => {
       const { readFileSync, existsSync } = await import('node:fs');
       const { UNIT_GLB_PATHS } = await import('./units/unit-mesh-builder');
 
@@ -5378,6 +5385,13 @@ describe('3D Graphics Engine & Rendering Systems', () => {
         const jsonLen = glbBuf.readUInt32LE(12);
         const gltf = JSON.parse(glbBuf.subarray(20, 20 + jsonLen).toString('utf8'));
 
+        // Baked to 1 single atlas material and 1 merged primitive per mesh
+        expect(gltf.materials.length).toBe(1);
+        for (const m of gltf.meshes ?? []) {
+          expect(m.primitives.length).toBe(1);
+          expect(m.primitives[0].material).toBe(0);
+        }
+
         const animNames = (gltf.animations ?? []).map((a: any) => a.name);
         for (const expectedAnim of spec.anims) {
           expect(animNames).toContain(expectedAnim);
@@ -5389,17 +5403,22 @@ describe('3D Graphics Engine & Rendering Systems', () => {
         expect(hasColor0).toBe(true);
 
         if (spec.base === 'swordsman_rigged') {
-          const capeMatIdx = (gltf.materials ?? []).findIndex((mat: any) => mat.name === 'SwordsmanCape');
-          expect(capeMatIdx).toBeGreaterThanOrEqual(0);
-          const capePrim = gltf.meshes[0].primitives.find((p: any) => p.material === capeMatIdx);
-          const acc = gltf.accessors[capePrim.attributes.COLOR_0];
+          const bodyPrim = gltf.meshes[0].primitives[0];
+          const acc = gltf.accessors[bodyPrim.attributes.COLOR_0];
           const bv = gltf.bufferViews[acc.bufferView];
           const binStart = 20 + jsonLen + 8 + (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0);
-          // SwordsmanCape must have R=1, G=0 (player color only, no player banner)
-          const r = glbBuf.readUInt16LE(binStart) / 65535;
-          const g = glbBuf.readUInt16LE(binStart + 2) / 65535;
-          expect(r).toBeCloseTo(1.0, 2);
-          expect(g).toBeCloseTo(0.0, 2);
+          // Merged Body_TorsoHead must still include SwordsmanCape vertices with R=1, G=0 (player color only, no banner)
+          let foundCapeTeamOnlyVertex = false;
+          for (let i = 0; i < acc.count; i++) {
+            const off = binStart + i * 8;
+            const r = glbBuf.readUInt16LE(off) / 65535;
+            const g = glbBuf.readUInt16LE(off + 2) / 65535;
+            if (r > 0.99 && g < 0.01) {
+              foundCapeTeamOnlyVertex = true;
+              break;
+            }
+          }
+          expect(foundCapeTeamOnlyVertex).toBe(true);
         }
       }
     });
@@ -5904,6 +5923,313 @@ describe('3D Graphics Engine & Rendering Systems', () => {
       expect(hud.damagePreviewTooltip!.displayScale).toBe(2);
       expect(hud.terrainTooltip!.container.scale.x).toBe(2);
       expect(hud.damagePreviewTooltip!.container.scale.x).toBe(2);
+    });
+
+    it('should share 3 phase-staggered skeletons per rigged squad, throttle idle mixers, sleep hidden/dead units, and detach on individual death', async () => {
+      const { MAX_SHARED_SKELETONS_PER_SQUAD } = await import('./units/shared-squad-skeleton');
+
+      // Build a minimal rigged GLB-like template (SkinnedMesh + Bone + static weapon + idle/walk/death clips)
+      const templateScene = new THREE.Group();
+      const rootBone = new THREE.Bone();
+      rootBone.name = 'RootBone';
+      const handBone = new THREE.Bone();
+      handBone.name = 'HandBone';
+      handBone.position.set(0.3, 0.8, 0);
+      rootBone.add(handBone);
+      templateScene.add(rootBone);
+
+      const weaponMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 0.5, 0.1),
+        new THREE.MeshStandardMaterial({ color: 0x888888 })
+      );
+      weaponMesh.name = 'WeaponProp';
+      handBone.add(weaponMesh);
+
+      const bodyGeo = new THREE.BoxGeometry(0.4, 1.0, 0.3);
+      const vCount = bodyGeo.attributes.position.count;
+      const skinIndices = new Uint16Array(vCount * 4);
+      const skinWeights = new Float32Array(vCount * 4);
+      for (let i = 0; i < vCount; i++) {
+        skinIndices[i * 4] = 0;
+        skinWeights[i * 4] = 1;
+      }
+      bodyGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+      bodyGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+
+      const skinnedMesh = new THREE.SkinnedMesh(
+        bodyGeo,
+        new THREE.MeshStandardMaterial({ color: 0xcccccc })
+      );
+      skinnedMesh.name = 'BodySkinned';
+      templateScene.add(skinnedMesh);
+      templateScene.updateMatrixWorld(true);
+      const skeleton = new THREE.Skeleton([rootBone, handBone]);
+      skinnedMesh.bind(skeleton);
+
+      const idleClip = new THREE.AnimationClip('idle_stance', 1.2, [
+        new THREE.VectorKeyframeTrack('RootBone.position', [0, 0.6, 1.2], [0, 0, 0, 0, 0.05, 0, 0, 0, 0]),
+      ]);
+      const walkClip = new THREE.AnimationClip('combat_move_advance', 0.8, [
+        new THREE.VectorKeyframeTrack('RootBone.position', [0, 0.4, 0.8], [0, 0, 0, 0, 0.12, 0, 0, 0, 0]),
+      ]);
+      const deathClip = new THREE.AnimationClip('death', 0.5, [
+        new THREE.QuaternionKeyframeTrack('RootBone.quaternion', [0, 0.5], [0, 0, 0, 1, 0.707, 0, 0, 0.707]),
+      ]);
+      templateScene.userData.glbAnimations = [idleClip, walkClip, deathClip];
+
+      const factory = new UnitVisualFactory();
+      factory.setGlbTemplate('spearman', templateScene);
+
+      const creature = new Creature(CreatureType.SPEARMAN);
+      creature.stats.model_count = 8;
+      creature.stats.remaining_health = 80;
+      creature.stats.health = 80;
+      creature.armyAlignment = 0;
+      creature.position = { x: 2, y: 2 };
+
+      const squad = factory.createSquadVisual(creature);
+      expect(squad.models.length).toBe(8);
+      expect(squad.sharedRigs.length).toBe(MAX_SHARED_SKELETONS_PER_SQUAD);
+
+      // All 8 soldiers share the 3 detached donor skeletons
+      const donorSkeletonSet = new Set(squad.sharedRigs.flatMap((r) => r.uniqueSkeletons));
+      for (const m of squad.models) {
+        const rigid = m as MeshRigidVisual;
+        expect(rigid.isUsingSharedRig()).toBe(true);
+        let foundSkinned = false;
+        rigid.object3D.traverse((obj) => {
+          if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
+            foundSkinned = true;
+            const sm = obj as THREE.SkinnedMesh;
+            expect(sm.bindMode).toBe(THREE.DetachedBindMode);
+            expect(donorSkeletonSet.has(sm.skeleton)).toBe(true);
+          }
+        });
+        expect(foundSkinned).toBe(true);
+      }
+
+      const cam = new THREE.PerspectiveCamera();
+
+      // Idle throttling: 10 frames at 16ms (~160ms) should trigger far fewer than 10 updates per rig (~4 per rig)
+      for (let f = 0; f < 10; f++) {
+        squad.update(16, cam);
+      }
+      const idleCounts = squad.sharedRigs.map((r) => r.mixerUpdateCount);
+      for (const c of idleCounts) {
+        expect(c).toBeGreaterThanOrEqual(3);
+        expect(c).toBeLessThanOrEqual(5);
+      }
+
+      // Walk state updates at full frame rate (every single 16ms tick)
+      squad.playAnimation('walk');
+      const beforeWalk = squad.sharedRigs.map((r) => r.mixerUpdateCount);
+      for (let f = 0; f < 5; f++) {
+        squad.update(16, cam);
+      }
+      squad.sharedRigs.forEach((r, idx) => {
+        expect(r.mixerUpdateCount - beforeWalk[idx]).toBe(5);
+      });
+
+      // Hidden squad sleeps with zero mixer updates
+      squad.rootGroup.visible = false;
+      const beforeHidden = squad.sharedRigs.map((r) => r.mixerUpdateCount);
+      for (let f = 0; f < 5; f++) {
+        squad.update(16, cam);
+      }
+      squad.sharedRigs.forEach((r, idx) => {
+        expect(r.mixerUpdateCount).toBe(beforeHidden[idx]);
+      });
+      squad.rootGroup.visible = true;
+
+      // Individual soldier death detaches ONLY that soldier into a private mixer and sleeps once finished
+      const dyingSoldier = squad.models[7] as MeshRigidVisual;
+      const aliveSoldier = squad.models[0] as MeshRigidVisual;
+      dyingSoldier.playAnimation('die');
+      expect(dyingSoldier.isUsingSharedRig()).toBe(false);
+      expect(aliveSoldier.isUsingSharedRig()).toBe(true);
+
+      // Advance past death duration (500ms)
+      dyingSoldier.update(300);
+      dyingSoldier.update(300);
+      expect(dyingSoldier.isDeathAnimationFinished()).toBe(true);
+      const countAfterDeath = dyingSoldier.glbMixerUpdateCount;
+      // Further updates on finished corpse sleep (zero mixer updates)
+      dyingSoldier.update(100);
+      dyingSoldier.update(100);
+      expect(dyingSoldier.glbMixerUpdateCount).toBe(countAfterDeath);
+
+      squad.dispose();
+    });
+
+    it('should log battle movements, random attack/skill/collateral rolls, retreat failures, and toggle/scroll/export BattleLogPanel', async () => {
+      const { Texture } = await import('pixi.js');
+      const { BattleLogPanel } = await import('../ui/battle-log-panel');
+
+      const hexMap = new HexMap(10, 7);
+      const battle = new Battle(hexMap);
+      const archer = new Creature(CreatureType.ARCHER);
+      archer.armyAlignment = 0;
+      archer.position = { x: 2, y: 3 };
+      archer.stats.remaining_ammo = 6;
+      archer.stats.stamina = 100;
+      archer.stats.is_ranged = true;
+      archer.stats.range = 6;
+      archer.stats.attack_ranged_low = 12;
+      archer.stats.attack_ranged_high = 16;
+
+      const peasant = new Creature(CreatureType.PEASANT);
+      peasant.armyAlignment = 1;
+      peasant.position = { x: 6, y: 3 };
+      peasant.stats.remaining_health = 60;
+      peasant.stats.health = 60;
+
+      const bystander = new Creature(CreatureType.ARCHER);
+      bystander.armyAlignment = 1;
+      bystander.position = { x: 6, y: 2 };
+      bystander.stats.remaining_health = 40;
+      bystander.stats.health = 40;
+
+      battle.initializeFromConfig({
+        mapWidth: 10,
+        mapHeight: 7,
+        creatures: [archer, peasant, bystander],
+        armyNames: ['player1', 'player2'],
+        seed: 42,
+      });
+
+      // 1. Trigger a ranged volley and verify player-visible attack line + debug randomValues
+      battle.executeSingleRangedAttackVolley(archer, { x: 6, y: 3 });
+      const attackEntries = battle.battleLog.getAllEntries().filter((e) => e.category === 'attack');
+      expect(attackEntries.length).toBeGreaterThanOrEqual(1);
+      expect((attackEntries[0].debug as any)?.randomValues?.baseDamageRoll).toBeGreaterThanOrEqual(12);
+      expect(battle.battleLog.getDisplayLines().some((l) => l.includes('attack did'))).toBe(true);
+
+      // 2. Attempt a retreat with 0 stamina -> logged in debug log with blockedReason 'no_stamina'
+      battle.activeCreatureIndex = 0;
+      archer.stats.stamina = 0;
+      const retreated = battle.retreatActiveCreature();
+      expect(retreated).toBe(false);
+      const retreatLog = battle.battleLog.getAllEntries().find((e) => e.category === 'retreat');
+      expect(retreatLog).toBeDefined();
+      expect(retreatLog?.playerVisible).toBe(false);
+      expect((retreatLog?.debug as any)?.blockedReason).toBe('no_stamina');
+
+      // 3. BattleLogPanel in BattleHud2D: hidden by default, inverted arrows (▲ -> ▼), pen-and-paper icon, scroll & Save JSON
+      const fakeSheet: any = {
+        textures: {
+          'panel.png': Texture.WHITE,
+          'progress_bg.png': Texture.WHITE,
+          'thin_panel_semitransparent.png': Texture.WHITE,
+        },
+      };
+      const settings = new BattleSettings();
+      const hud = new BattleHud2D({ uiSheet: fakeSheet, softCursorTextures: {} } as any, settings, battle);
+      hud.initialize({
+        onZoomIn: () => {},
+        onZoomOut: () => {},
+        onZoomSliderUpdate: () => {},
+        onNextTurn: () => {},
+        onNextUnit: () => {},
+        onReset: () => {},
+        onRest: () => {},
+      });
+      hud.resize(1920, 1080);
+
+      const logPanel = hud.battleLogPanel!;
+      expect(logPanel).toBeDefined();
+      expect(logPanel.isVisible()).toBe(false);
+      expect(logPanel.toggleArrowText.text).toBe('▲');
+      expect(logPanel.toggleButton.getChildByLabel('BattleLogPenPaperIcon')).toBeTruthy();
+
+      // Positioned above UnitStatsPanel
+      const unitY = hud.unitStats!.window.y;
+      expect(logPanel.toggleButton.position.y).toBeLessThan(unitY);
+      expect(logPanel.panelContainer.position.y + BattleLogPanel.PANEL_HEIGHT).toBeLessThan(unitY);
+
+      // Toggle open -> inverted arrow switches to ▼ and panel blocks scene clicks
+      logPanel.toggleButton.onPress.emit();
+      expect(logPanel.isVisible()).toBe(true);
+      expect(logPanel.toggleArrowText.text).toBe('▼');
+      const midX = logPanel.panelContainer.position.x + BattleLogPanel.PANEL_WIDTH * 0.5;
+      const midY = logPanel.panelContainer.position.y + BattleLogPanel.PANEL_HEIGHT * 0.5;
+      expect(hud.isPointerOverUI(midX, midY)).toBe(true);
+
+      // Add enough entries to test scrolling up/down
+      for (let i = 1; i <= 10; i++) {
+        battle.battleLog.addEntry({
+          turn: 1,
+          armyIndex: 0,
+          category: 'attack',
+          playerVisible: true,
+          message: `Test event line ${i}`,
+        });
+      }
+      expect(logPanel.getScrollOffset()).toBe(0);
+      logPanel.scrollUpButton.onPress.emit();
+      expect(logPanel.getScrollOffset()).toBeGreaterThan(0);
+      logPanel.scrollDownButton.onPress.emit();
+      expect(logPanel.getScrollOffset()).toBe(0);
+
+      // Save JSON button exports full JSON payload including debug entries
+      let exported = '';
+      logPanel.onExportJson = (json) => {
+        exported = json;
+      };
+      logPanel.saveButton.onPress.emit();
+      const parsed = JSON.parse(exported);
+      expect(parsed.totalEntries).toBe(battle.battleLog.getAllEntries().length);
+      expect(parsed.entries.some((e: any) => e.debug?.blockedReason === 'no_stamina')).toBe(true);
+
+      // Toggle closed -> arrow returns to ▲
+      logPanel.toggleButton.onPress.emit();
+      expect(logPanel.isVisible()).toBe(false);
+      expect(logPanel.toggleArrowText.text).toBe('▲');
+
+      hud.destroy();
+    });
+
+    it('should configure war_drum.ogg for PLAYER_TURN_START and play it when a new player turn starts in BattleScene3D', async () => {
+      const { readFileSync } = await import('node:fs');
+      const { SoundCategory, SoundType } = await import('../battle/ui-sounds');
+      const { BattleScene3D } = await import('../scenes/battle-scene-3d');
+
+      const soundsJson = JSON.parse(readFileSync('public/sounds.json', 'utf8'));
+      expect(soundsJson.soundGroups.player_turn_start).toEqual(['war_drum.ogg']);
+      expect(soundsJson.events.PLAYER_TURN_START).toBe('player_turn_start');
+
+      const played: Array<{ cat: any; type: any }> = [];
+      const hexMap = new HexMap(8, 6);
+      const battle = new Battle(hexMap);
+      battle.initializeToSize(8, 6);
+      battle.army_control = [ArmyControlType.PLAYER, ArmyControlType.AI];
+
+      const mockScene: any = {
+        battle,
+        view: { showTurnBanner: () => {}, updateActiveUnitSelection: () => {} },
+        hud: {
+          showTurnBanner: () => {},
+          showEndTurnRecommendation: () => {},
+          updateActiveUnitAbility: () => {},
+          updateUnitStats: () => {},
+        },
+        soundSystem: {
+          play: (cat: any, type: any) => played.push({ cat, type }),
+          stop: () => {},
+        },
+      };
+
+      (BattleScene3D.prototype as any).hookBattleEvents.call(mockScene);
+
+      // AI turn (army 1) should NOT play war_drum
+      battle.hookNextTurn(0, 1);
+      expect(played.length).toBe(0);
+
+      // Player turn (army 0) SHOULD play SoundType.PLAYER_TURN_START
+      battle.hookNextTurn(1, 0);
+      expect(played).toContainEqual({
+        cat: SoundCategory.SOUND,
+        type: SoundType.PLAYER_TURN_START,
+      });
     });
   });
 });

@@ -463,7 +463,10 @@ export class OverviewHud2D {
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       this.boundEscapeHandler = (e: KeyboardEvent) => {
         if (e.key !== 'Escape' || e.defaultPrevented) return;
-        if (this.factionPanel.isVisible()) {
+        if (this.merchantPanel.isVisible()) {
+          e.preventDefault();
+          this.merchantPanel.hide();
+        } else if (this.factionPanel.isVisible()) {
           e.preventDefault();
           this.factionPanel.hide();
         } else if (this.menuPanel?.isVisible()) {

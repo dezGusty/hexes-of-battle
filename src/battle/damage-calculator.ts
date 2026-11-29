@@ -208,6 +208,8 @@ export interface AttackExecutionParams {
  */
 export function executeAttackCalculation(params: AttackExecutionParams): {
   damage: number;
+  baseDamage: number;
+  targetArmor: number;
   traitResult: DamageCalculationResult;
   flankStatus: HexFlankStatus;
   facingBonus: number;
@@ -253,6 +255,8 @@ export function executeAttackCalculation(params: AttackExecutionParams): {
 
   return {
     damage: traitResult.damage,
+    baseDamage,
+    targetArmor,
     traitResult,
     flankStatus,
     facingBonus,

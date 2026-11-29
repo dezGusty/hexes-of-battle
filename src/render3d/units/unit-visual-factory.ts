@@ -12,11 +12,18 @@ import {
   UNIT_SIZE_SCALE,
   buildArticulatedUnit3DMesh,
   getTeamColorHex,
+  instantiateBoundGlbRiggedSoldier,
   instantiateGlbUnitTemplate,
+  isGlbTemplateRigged,
   isUnit3DModelSupported,
   loadBlenderUnitGlbTemplates,
   normalizeUnitKey,
 } from './unit-mesh-builder';
+import {
+  IDLE_MIXER_THROTTLE_MS,
+  MAX_SHARED_SKELETONS_PER_SQUAD,
+  SharedSkeletonRig,
+} from './shared-squad-skeleton';
 
 export interface UnitAssetCatalog {
   unitsImage?: HTMLImageElement;
@@ -131,6 +138,62 @@ export class UnitVisualFactory {
     const format = this.determineFormat(creature);
     const cycleMs = (2 * Math.PI / 1.5) * 1000;
     const squadSeed = (creature.position ? (creature.position.x * 17 + creature.position.y * 31) : 0) * 137;
+
+    // For multi-model rigged GLB squads, share 2-3 phase-staggered animated skeletons across the squad
+    // instead of spawning 8-16 independent Bone hierarchies and AnimationMixers.
+    const unitKey = normalizeUnitKey(creature.creatureType);
+    const glbTemplate =
+      format === UnitVisualFormat.FULL_3D_RIGID && isUnit3DModelSupported(creature.creatureType)
+        ? this.glbTemplates.get(unitKey)
+        : undefined;
+
+    if (glbTemplate && modelCount > 1 && isGlbTemplateRigged(glbTemplate)) {
+      const clips = (glbTemplate.userData?.glbAnimations as THREE.AnimationClip[]) ?? [];
+      const bucketCount = Math.min(modelCount, MAX_SHARED_SKELETONS_PER_SQUAD);
+      const sharedRigs: SharedSkeletonRig[] = [];
+      for (let b = 0; b < bucketCount; b++) {
+        const phaseFraction = ((b * 0.6180339887) + ((squadSeed % 1000) / 1000)) % 1.0;
+        const staggerMs = (b * IDLE_MIXER_THROTTLE_MS) / bucketCount;
+        sharedRigs.push(new SharedSkeletonRig(glbTemplate, clips, phaseFraction, staggerMs));
+      }
+
+      const bannerName =
+        this.catalog.getArmyBanner?.(creature.armyAlignment) ??
+        (creature.armyAlignment === 0 ? 'banner1.png' : 'banner2.png');
+
+      for (let i = 0; i < modelCount; i++) {
+        const isHeroCommander = creature.stats.is_hero && i === 0;
+        const phaseFraction = ((i * 0.6180339887) + ((squadSeed % 1000) / 1000)) % 1.0;
+        const animOffsetMs = phaseFraction * cycleMs;
+        const rig = sharedRigs[i % bucketCount];
+        const boundModel = instantiateBoundGlbRiggedSoldier(
+          rig,
+          unitKey,
+          creature.armyAlignment,
+          isHeroCommander,
+          bannerName
+        );
+        visuals.push(
+          new MeshRigidVisual({
+            meshOrGroup: boundModel,
+            scale: (isHeroCommander ? 1.08 : 1.0) * UNIT_SIZE_SCALE,
+            initialFacing: creature.facingDirection,
+            animOffsetMs,
+            sharedRig: rig,
+            detachRigFactory: () =>
+              instantiateGlbUnitTemplate(
+                glbTemplate,
+                unitKey,
+                creature.armyAlignment,
+                isHeroCommander,
+                bannerName
+              ),
+          })
+        );
+      }
+
+      return new SquadVisual3D(creature, visuals, sharedRigs);
+    }
 
     for (let i = 0; i < modelCount; i++) {
       const isHeroCommander = creature.stats.is_hero && i === 0;

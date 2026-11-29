@@ -3,6 +3,7 @@ import { Creature } from '../../battle/creature';
 import { HexDirection } from '../../shared/hex-map';
 import { IUnitVisual } from './unit-visual-interface';
 import { getUnitDeathSpeedMultiplier, getUnitMoveCyclesPerHex } from './unit-mesh-builder';
+import { SharedSkeletonRig } from './shared-squad-skeleton';
 import { UnitAnimationState } from '../types';
 import { MoraleState } from '../../battle/combat-rules';
 import { DamageIndicatorType, createDamageIndicatorCanvas } from '../../ui/indicator-icon-utils';
@@ -50,6 +51,7 @@ export class SquadVisual3D {
   public readonly creature: Creature;
 
   public models: IUnitVisual[] = [];
+  public readonly sharedRigs: SharedSkeletonRig[] = [];
   private modelOffsets: THREE.Vector3[] = [];
   private currentFacing: HexDirection = HexDirection.EAST;
   private aliveCount: number = 0;
@@ -103,9 +105,14 @@ export class SquadVisual3D {
   private showDeadUnits: boolean = false;
   private onCorpseReadyCallback?: (model: IUnitVisual) => void;
 
-  constructor(creature: Creature, modelVisuals: IUnitVisual[]) {
+  constructor(
+    creature: Creature,
+    modelVisuals: IUnitVisual[],
+    sharedRigs: SharedSkeletonRig[] = []
+  ) {
     this.creature = creature;
     this.models = modelVisuals;
+    this.sharedRigs = sharedRigs;
     this.moveCyclesPerHex = getUnitMoveCyclesPerHex(creature.creatureType);
     this.deathSpeedMultiplier = getUnitDeathSpeedMultiplier(creature.creatureType);
     this.models.forEach((m) => m.setDeathAnimationTimeScale?.(this.deathSpeedMultiplier));
@@ -589,6 +596,11 @@ export class SquadVisual3D {
 
   public playAnimation(state: UnitAnimationState, durationMs: number = 500): void {
     if (this.isEliminated) return;
+    if (state !== 'die' && this.sharedRigs.length > 0) {
+      for (let i = 0; i < this.sharedRigs.length; i++) {
+        this.sharedRigs[i].playAnimation(state, durationMs);
+      }
+    }
     this.models.forEach((m, idx) => {
       if (
         idx < this.aliveCount &&
@@ -677,6 +689,12 @@ export class SquadVisual3D {
     const totalCycles = cyclesPerHex * Math.max(1, remainingSteps);
 
     if (travelTimeSec > 0) {
+      for (let i = 0; i < this.sharedRigs.length; i++) {
+        const clipDur = this.sharedRigs[i].getMoveAnimationDurationSec();
+        if (clipDur > 0) {
+          this.sharedRigs[i].setMoveAnimationTimeScale((totalCycles * clipDur) / travelTimeSec);
+        }
+      }
       this.models.forEach((m) => {
         const clipDur = m.getMoveAnimationDurationSec?.() ?? 0;
         if (clipDur > 0) {
@@ -768,12 +786,20 @@ export class SquadVisual3D {
 
   public update(deltaMs: number, camera: THREE.Camera): void {
     if (!this.isEliminated) {
-      // Update individual models (skipping detached corpses)
-      this.models.forEach((m, idx) => {
-        if (!this.detachedCorpseIndices.has(idx)) {
-          m.update(deltaMs);
+      // Sleep animations when the entire squad is hidden
+      if (this.rootGroup.visible) {
+        // Update squad-shared animated skeletons once per phase bucket (instead of per soldier)
+        for (let i = 0; i < this.sharedRigs.length; i++) {
+          this.sharedRigs[i].update(deltaMs);
         }
-      });
+
+        // Update individual models (skipping detached corpses and finished deaths)
+        this.models.forEach((m, idx) => {
+          if (!this.detachedCorpseIndices.has(idx) && !this.finishedDeathIndices.has(idx)) {
+            m.update(deltaMs);
+          }
+        });
+      }
 
       // Make overhead bars face camera (billboard effect)
       this.overheadGroup.quaternion.copy(camera.quaternion);
@@ -874,6 +900,9 @@ export class SquadVisual3D {
           );
         } else {
           this.isMoving = false;
+          for (let i = 0; i < this.sharedRigs.length; i++) {
+            this.sharedRigs[i].setMoveAnimationTimeScale(1);
+          }
           this.models.forEach((m) => m.setMoveAnimationTimeScale?.(1));
           const onComplete = this.onMoveComplete;
           this.onMoveComplete = undefined;
@@ -903,6 +932,10 @@ export class SquadVisual3D {
         m.dispose();
       }
     });
+    for (let i = 0; i < this.sharedRigs.length; i++) {
+      this.sharedRigs[i].dispose();
+    }
+    this.sharedRigs.length = 0;
     this.floatingTexts.forEach((ft) => {
       this.rootGroup.remove(ft.sprite);
       if (ft.sprite.material.map) {

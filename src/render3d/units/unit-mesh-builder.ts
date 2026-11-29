@@ -9,6 +9,10 @@ import {
 import { getWindThresholds } from '../decorations/wind-system';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import {
+  installSkeletonDirtyGuardsInSubtree,
+  SharedSkeletonRig,
+} from './shared-squad-skeleton';
 import { CreatureType } from '../../battle/creature';
 import {
   BARBARIAN_TEXTURE_SIZE,
@@ -1474,6 +1478,153 @@ function buildSwordsmanKiteShieldMesh(
 }
 
 /**
+ * Returns true if the loaded GLB template contains at least one SkinnedMesh and animation clips.
+ */
+export function isGlbTemplateRigged(templateScene: THREE.Object3D): boolean {
+  const anims = templateScene.userData?.glbAnimations as THREE.AnimationClip[] | undefined;
+  if (!anims || anims.length === 0) return false;
+  let hasSkinned = false;
+  templateScene.traverse((node) => {
+    if ((node as THREE.SkinnedMesh).isSkinnedMesh) {
+      hasSkinned = true;
+    }
+  });
+  return hasSkinned;
+}
+
+function resolveSharedRiggedMeshMaterial(
+  mesh: THREE.Mesh,
+  armyAlignment: number,
+  isHero: boolean,
+  teamHex: number,
+  resolvedBanner: string,
+  whiteMap: THREE.DataTexture
+): THREE.Material | THREE.Material[] {
+  const hasMaskColor = Boolean(mesh.geometry?.attributes?.color);
+  const hasUv1 = Boolean(mesh.geometry?.attributes?.uv1);
+  const origMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  const matKey = hasMaskColor
+    ? `${armyAlignment}_${isHero ? 1 : 0}_${teamHex.toString(16)}_${resolvedBanner}`
+    : 'shared';
+  const sharedMats = origMats.map((origMat) => {
+    let matMap = sharedGlbRiggedMaterialCache.get(origMat);
+    if (!matMap) {
+      matMap = new Map();
+      sharedGlbRiggedMaterialCache.set(origMat, matMap);
+    }
+    let cachedMat = matMap.get(matKey);
+    if (!cachedMat) {
+      cachedMat = origMat.clone() as THREE.MeshStandardMaterial;
+      cachedMat.transparent = false;
+      cachedMat.opacity = 1.0;
+      cachedMat.userData = { ...cachedMat.userData, isSharedAsset: true };
+      applyUnitRimLighting(cachedMat);
+      if (!cachedMat.map) {
+        cachedMat.map = whiteMap;
+      }
+      if (hasMaskColor) {
+        applyRiggedTeamAndBannerShader(cachedMat, teamHex, resolvedBanner, hasUv1);
+      } else if (cachedMat.name === 'ShieldFace' || cachedMat.name === 'SpearmanGambeson') {
+        cachedMat.color.setHex(teamHex);
+      }
+      matMap.set(matKey, cachedMat);
+    } else if (hasMaskColor) {
+      syncRiggedTeamAndBannerUniforms(cachedMat, teamHex, resolvedBanner);
+    }
+    return cachedMat;
+  });
+  return Array.isArray(mesh.material) ? sharedMats : sharedMats[0];
+}
+
+/**
+ * Instantiates a lightweight rigged soldier whose SkinnedMeshes bind (detached) to a
+ * squad-shared `SharedSkeletonRig` and whose bone-attached weapon/shield meshes mirror
+ * the rig's driver transforms—eliminating per-soldier Bone hierarchies and AnimationMixers.
+ */
+export function instantiateBoundGlbRiggedSoldier(
+  sharedRig: SharedSkeletonRig,
+  unitKey: string,
+  armyAlignment: number,
+  isHero: boolean = false,
+  bannerName?: string
+): THREE.Group {
+  const resolvedBanner = bannerName ?? (armyAlignment === 0 ? 'banner1.png' : 'banner2.png');
+  const whiteMap = getSharedWhiteTexture();
+  const teamHex = getTeamColorHex(armyAlignment, isHero);
+
+  const soldierRoot = new THREE.Group();
+  soldierRoot.name = `BoundRigged_${unitKey}`;
+
+  // 1. Bind skinned meshes to the shared detached skeleton (zero cloned bones)
+  for (const donor of sharedRig.donorSkinnedMeshes) {
+    if (donor.geometry) {
+      donor.geometry.userData = { ...donor.geometry.userData, isSharedAsset: true };
+    }
+    const mat = resolveSharedRiggedMeshMaterial(
+      donor,
+      armyAlignment,
+      isHero,
+      teamHex,
+      resolvedBanner,
+      whiteMap
+    );
+    const bound = new THREE.SkinnedMesh(donor.geometry, mat);
+    bound.name = donor.name;
+    bound.castShadow = true;
+    bound.receiveShadow = false;
+    donor.matrixWorld.decompose(bound.position, bound.quaternion, bound.scale);
+    bound.bindMode = THREE.DetachedBindMode;
+    bound.bind(donor.skeleton, donor.bindMatrix.clone());
+    soldierRoot.add(bound);
+  }
+
+  // 2. Mirror bone-parented static sub-meshes (e.g. weapon/shield) from the shared rig
+  for (let i = 0; i < sharedRig.donorStaticMeshes.length; i++) {
+    const donor = sharedRig.donorStaticMeshes[i];
+    if (donor.geometry) {
+      donor.geometry.userData = { ...donor.geometry.userData, isSharedAsset: true };
+    }
+    const mat = resolveSharedRiggedMeshMaterial(
+      donor,
+      armyAlignment,
+      isHero,
+      teamHex,
+      resolvedBanner,
+      whiteMap
+    );
+    const proxy = new THREE.Mesh(donor.geometry, mat);
+    proxy.name = donor.name;
+    proxy.castShadow = true;
+    proxy.receiveShadow = false;
+    sharedRig.registerStaticProxy(proxy, i);
+    soldierRoot.add(proxy);
+  }
+
+  if (
+    unitKey === 'peasant' ||
+    unitKey === 'archer' ||
+    unitKey === 'swordsman' ||
+    unitKey === 'spearman' ||
+    unitKey === 'crossbowman' ||
+    unitKey === 'maceman' ||
+    unitKey === 'armored_knight'
+  ) {
+    soldierRoot.scale.setScalar(unitKey === 'armored_knight' ? 1.55 : 1.85);
+    soldierRoot.rotation.y = Math.PI / 2;
+  }
+
+  soldierRoot.userData = {
+    unitKey,
+    source: 'blender_glb',
+    height: AVERAGE_UNIT_3D_HEIGHT,
+    isRiggedGlb: true,
+    isSharedSkeletonBound: true,
+    moveCyclesPerHex: getUnitMoveCyclesPerHex(unitKey),
+  };
+  return soldierRoot;
+}
+
+/**
  * Clones a loaded Blender GLB scene hierarchy, applies faction team colors,
  * compacts decorative sub-parts into the articulated limbs, and caches the result.
  */
@@ -1567,6 +1718,7 @@ export function instantiateGlbUnitTemplate(
       clonedSkinned.rotation.y = Math.PI / 2;
     }
 
+    const glbSkeletons = installSkeletonDirtyGuardsInSubtree(clonedSkinned);
     const glbAnimations = templateScene.userData?.glbAnimations as THREE.AnimationClip[] | undefined;
     if (glbAnimations && glbAnimations.length > 0) {
       const idleClip = glbAnimations.find((c) => c.name === 'idle_stance') ?? glbAnimations[0];
@@ -1577,6 +1729,7 @@ export function instantiateGlbUnitTemplate(
       clonedSkinned.userData.glbMixer = mixer;
       clonedSkinned.userData.glbAnimations = glbAnimations;
     }
+    clonedSkinned.userData.glbSkeletons = glbSkeletons;
 
     clonedSkinned.userData = {
       ...clonedSkinned.userData,

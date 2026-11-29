@@ -116,6 +116,7 @@ export class OverviewCampaign {
       previousCoords: m.previousCoords ? { ...m.previousCoords } : null,
       movementPoints: m.movementPoints ?? this.merchantMovementPoints,
       maxMovementPoints: m.maxMovementPoints ?? this.merchantMovementPoints,
+      needsDirectionChoice: Boolean(m.needsDirectionChoice),
     }));
     this.recomputeFogOfWar();
   }
@@ -160,44 +161,112 @@ export class OverviewCampaign {
   }
 
   /**
+   * Returns road-connected neighbors of a hex (falling back to adjacent road/settlement hexes).
+   */
+  private getMerchantRoadNeighbors(coords: Coords): Coords[] {
+    const hex = this.getHex(coords);
+    if (!hex) return [];
+    const connected = (hex.roadConnections ?? []).filter((c) => Boolean(this.getHex(c)));
+    if (connected.length > 0) return connected;
+    return HexMap.getNeighboursInBounds(coords, this.mapWidth, this.mapHeight).filter((n) => {
+      const nh = this.getHex(n);
+      return Boolean(nh && (nh.hasRoad || nh.isSettlement));
+    });
+  }
+
+  /**
+   * Returns an adjacent settlement hex (if any), optionally excluding a settlement just departed.
+   */
+  private getAdjacentSettlement(coords: Coords, exclude?: Coords | null): Coords | null {
+    const isExcluded = (c: Coords) =>
+      Boolean(exclude && c.x === exclude.x && c.y === exclude.y);
+    const roadNeighbors = this.getMerchantRoadNeighbors(coords);
+    for (const n of roadNeighbors) {
+      if (isExcluded(n)) continue;
+      if (this.getHex(n)?.isSettlement) {
+        return { x: n.x, y: n.y };
+      }
+    }
+    const allNeighbors = HexMap.getNeighboursInBounds(coords, this.mapWidth, this.mapHeight);
+    for (const n of allNeighbors) {
+      if (isExcluded(n)) continue;
+      if (this.getHex(n)?.isSettlement) {
+        return { x: n.x, y: n.y };
+      }
+    }
+    return null;
+  }
+
+  /**
    * Executes the merchants' turn: each merchant independently moves up to its movement points
-   * along connected road hexes. Upon reaching a settlement, a merchant may randomly choose any
-   * available road direction leaving that settlement.
+   * along connected road hexes. Merchants do not stop inside settlements—upon reaching a hex
+   * adjacent to a settlement they stop for the turn and set `needsDirectionChoice = true`.
+   * On the following turn they randomly choose a road direction from that settlement, passing
+   * through the settlement hex if the chosen direction leads out another road.
    */
   public moveMerchantsTurn(rng: () => number = Math.random): MerchantTurnMove[] {
     const moves: MerchantTurnMove[] = [];
 
     for (const merchant of this.merchants) {
-      const steps = Math.max(1, merchant.maxMovementPoints || this.merchantMovementPoints);
-      merchant.movementPoints = steps;
+      const totalSteps = Math.max(1, merchant.maxMovementPoints || this.merchantMovementPoints);
+      merchant.movementPoints = totalSteps;
+      let stepsRemaining = totalSteps;
       const path: Coords[] = [{ ...merchant.coords }];
       let curr: Coords = { ...merchant.coords };
       let prev: Coords | null = merchant.previousCoords ? { ...merchant.previousCoords } : null;
+      let departedSettlement: Coords | null = null;
 
-      for (let s = 0; s < steps; s++) {
+      // If the merchant stopped next to a settlement on the previous turn (or at spawn),
+      // choose a direction from that settlement now.
+      if (merchant.needsDirectionChoice) {
+        merchant.needsDirectionChoice = false;
+        const adjSettlement = this.getAdjacentSettlement(curr);
+        if (adjSettlement) {
+          departedSettlement = { ...adjSettlement };
+          const settlementExits = this.getMerchantRoadNeighbors(adjSettlement);
+          if (settlementExits.length > 0) {
+            const pickIdx = Math.min(
+              settlementExits.length - 1,
+              Math.floor(rng() * settlementExits.length)
+            );
+            const chosenExit = settlementExits[pickIdx];
+            if (chosenExit.x === curr.x && chosenExit.y === curr.y) {
+              // Chosen direction leads away from the settlement along the current road
+              prev = { ...adjSettlement };
+            } else {
+              // Chosen direction passes through the settlement onto another road exit
+              path.push({ ...adjSettlement });
+              path.push({ x: chosenExit.x, y: chosenExit.y });
+              prev = { ...adjSettlement };
+              curr = { x: chosenExit.x, y: chosenExit.y };
+              stepsRemaining = Math.max(0, stepsRemaining - 2);
+              merchant.movementPoints = stepsRemaining;
+
+              // If the exit hex itself borders a different settlement, stop there for next turn
+              const nextAdj = this.getAdjacentSettlement(curr, departedSettlement);
+              if (nextAdj) {
+                merchant.needsDirectionChoice = true;
+                stepsRemaining = 0;
+              }
+            }
+          }
+        }
+      }
+
+      while (stepsRemaining > 0) {
         const currHex = this.getHex(curr);
         if (!currHex) break;
 
-        let roadNeighbors: Coords[] = (currHex.roadConnections ?? []).filter((c) =>
-          Boolean(this.getHex(c))
-        );
-        if (roadNeighbors.length === 0) {
-          // Fallback: look for adjacent hexes marked as road or settlement
-          roadNeighbors = HexMap.getNeighboursInBounds(curr, this.mapWidth, this.mapHeight).filter(
-            (n) => {
-              const nh = this.getHex(n);
-              return Boolean(nh && (nh.hasRoad || nh.isSettlement));
-            }
-          );
-        }
+        const roadNeighbors = this.getMerchantRoadNeighbors(curr);
         if (roadNeighbors.length === 0) break;
 
         let candidates: Coords[];
         if (currHex.isSettlement) {
-          // At a settlement, merchants may change direction randomly to any available road exit
+          // Fallback if a merchant was ever placed directly on a settlement: exit immediately
+          departedSettlement = { ...curr };
           candidates = roadNeighbors;
         } else {
-          // Along a road, continue forward without backtracking unless at a dead end
+          // Continue forward along the road without backtracking unless at a dead end
           const forward = prev
             ? roadNeighbors.filter((n) => n.x !== prev!.x || n.y !== prev!.y)
             : roadNeighbors;
@@ -206,10 +275,28 @@ export class OverviewCampaign {
 
         const idx = Math.min(candidates.length - 1, Math.floor(rng() * candidates.length));
         const next = candidates[idx];
+        const nextHex = this.getHex(next);
+
+        // Never enter a settlement hex during normal movement; stop adjacent and choose next turn
+        if (nextHex?.isSettlement && !currHex.isSettlement) {
+          merchant.needsDirectionChoice = true;
+          break;
+        }
+
         prev = { ...curr };
         curr = { x: next.x, y: next.y };
         path.push({ ...curr });
-        merchant.movementPoints = Math.max(0, merchant.movementPoints - 1);
+        stepsRemaining -= 1;
+        merchant.movementPoints = Math.max(0, stepsRemaining);
+
+        // Upon reaching a hex adjacent to a settlement (other than one we just departed), stop for the turn
+        if (!nextHex?.isSettlement) {
+          const adjSettlement = this.getAdjacentSettlement(curr, departedSettlement);
+          if (adjSettlement) {
+            merchant.needsDirectionChoice = true;
+            break;
+          }
+        }
       }
 
       merchant.coords = { ...curr };

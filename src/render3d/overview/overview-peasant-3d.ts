@@ -3,6 +3,11 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { applyUnitRimLighting } from '../units/unit-rim-lighting';
 import {
+  IDLE_MIXER_THROTTLE_MS,
+  installSkeletonDirtyGuardsInSubtree,
+  markSubtreeSkeletonsDirty,
+} from '../units/shared-squad-skeleton';
+import {
   applyRiggedTeamAndBannerShader,
   getSharedWhiteTexture,
   parseColorToHex,
@@ -121,6 +126,7 @@ function createOverviewRiggedUnitHelpers(spec: OverviewRiggedUnitSpec) {
 
     const whiteMap = getSharedWhiteTexture();
     const cloned = SkeletonUtils.clone(template.scene);
+    const skeletons = installSkeletonDirtyGuardsInSubtree(cloned);
     cloned.traverse((node) => {
       if ((node as THREE.Mesh).isMesh) {
         const mesh = node as THREE.Mesh;
@@ -244,7 +250,10 @@ function createOverviewRiggedUnitHelpers(spec: OverviewRiggedUnitSpec) {
       mixer,
       playAnimation: (name: string, fade?: number) => playAnimation(name, fade),
       setMoving,
-      update: (dt: number) => mixer.update(dt),
+      update: (dt: number) => {
+        mixer.update(dt);
+        markSubtreeSkeletonsDirty(skeletons);
+      },
     };
     group.userData.peasantController = controller;
     group.userData.setMoving = setMoving;
@@ -253,9 +262,13 @@ function createOverviewRiggedUnitHelpers(spec: OverviewRiggedUnitSpec) {
       setMoving(true);
     }
 
+    let idleMixerAccumSec = ((seed % 7) / 7) * (IDLE_MIXER_THROTTLE_MS / 1000);
+    const idleStepThresholdSec = IDLE_MIXER_THROTTLE_MS / 1000;
+
     group.userData.updateAnimation = (dt: number) => {
       if (state === 'moving') {
         mixer.update(dt);
+        markSubtreeSkeletonsDirty(skeletons);
         return;
       }
 
@@ -272,7 +285,9 @@ function createOverviewRiggedUnitHelpers(spec: OverviewRiggedUnitSpec) {
             const clipName = idleClips[Math.floor(rChoice.value * idleClips.length) % idleClips.length];
             const action = playAnimation(clipName, 0.25);
             state = 'playing';
+            idleMixerAccumSec = 0;
             duration = action ? Math.max(0.5, action.getClip().duration) : 1.5;
+            markSubtreeSkeletonsDirty(skeletons);
           } else {
             state = 'none';
             duration = 1.5 + rChoice.value * 2.5;
@@ -284,11 +299,17 @@ function createOverviewRiggedUnitHelpers(spec: OverviewRiggedUnitSpec) {
           elapsed = 0;
           duration = 1.5 + rNext.value * 2.5;
           setStaticStancePose();
+          markSubtreeSkeletonsDirty(skeletons);
         }
       }
 
       if (state === 'playing') {
-        mixer.update(dt);
+        idleMixerAccumSec += dt;
+        if (idleMixerAccumSec >= idleStepThresholdSec) {
+          mixer.update(idleMixerAccumSec);
+          idleMixerAccumSec = 0;
+          markSubtreeSkeletonsDirty(skeletons);
+        }
       }
     };
   };

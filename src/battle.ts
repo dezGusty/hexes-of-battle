@@ -7,6 +7,7 @@ import { BattleHexMapPath } from "./battle/battle-hex-map-path";
 import { ReachData } from "./shared/reach-data";
 import { CreatureInBattle } from "./battle/creature-in-battle";
 import { BattleAction, BattleActionType } from "./battle/battle-action";
+import { BattleLog, formatCoords } from "./battle/battle-log";
 import { BattleConfig, BattleResult, DamagePreviewResult } from "./battle/battle-types";
 import { CombatConfig, DEFAULT_COMBAT_CONFIG, DEFAULT_MAX_TURNS, ExhaustionState, MoraleState, getRetaliationDamageMultiplier, getHealingMoraleConfig } from "./battle/combat-rules";
 import { TerrainType } from "./battle/terrain-types";
@@ -186,8 +187,18 @@ export class Battle {
   public moraleBreaks: [number, number] = [0, 0];
   public friendlyFireEvents: number = 0;
   public maxTurns: number = DEFAULT_MAX_TURNS;
+  public battleLog: BattleLog = new BattleLog();
 
   private retreatPoints: Map<number, Coords[]> = new Map();
+
+  private getArmyLogLabel(armyIndex: number): string {
+    return this.armyNames?.[armyIndex] || `player${armyIndex + 1}`;
+  }
+
+  private getUnitLogLabel(creature: Creature): string {
+    const raw = Creature.CREATURE_NAMES[creature.creatureType] || `unit_${creature.creatureType}`;
+    return raw.toLowerCase();
+  }
 
   public static DIRECTION_TO_ATTACK_CURSOR: Record<HexDirection, AttackCursorHint> = {
     [HexDirection.NONE]: AttackCursorHint.NONE,
@@ -358,6 +369,11 @@ export class Battle {
     this.totalStaminaSpent = [0, 0];
     this.moraleBreaks = [0, 0];
     this.friendlyFireEvents = 0;
+
+    this.battleLog.clear();
+    this.battleLog.mapWidth = mapWidth;
+    this.battleLog.mapHeight = mapHeight;
+    this.battleLog.armyNames = [this.getArmyLogLabel(0), this.getArmyLogLabel(1)];
 
     this.generateTerrain(this.terrain_tiles, mapWidth, mapHeight);
   }
@@ -779,9 +795,25 @@ export class Battle {
     if (!creature.canRest()) return false;
 
     creature.stats.has_rested = true;
+    const staminaBefore = creature.stats.stamina;
     creature.rest(this.combatConfig.stamina.restRecovery);
     creature.stats.remaining_movement = 0;
     creature.stats.remaining_attacks = 0;
+
+    this.battleLog.addEntry({
+      turn: this.turnNumber + 1,
+      armyIndex: creature.armyAlignment,
+      category: 'rest',
+      playerVisible: false,
+      message: `${this.getArmyLogLabel(creature.armyAlignment)}'s ${this.getUnitLogLabel(creature)} rested at ${formatCoords(creature.pos)} (+${creature.stats.stamina - staminaBefore} stamina).`,
+      debug: {
+        unit: this.getUnitLogLabel(creature),
+        position: { ...creature.pos },
+        staminaBefore,
+        staminaAfter: creature.stats.stamina,
+        recovery: this.combatConfig.stamina.restRecovery,
+      },
+    });
 
     this.currentActions.push(BattleAction.Rest(creature));
     this.nextRenderUpdate.setUnitRenderUpdate();
@@ -824,6 +856,24 @@ export class Battle {
 
       const moveSteps = (path.length > 1 && path[0].x === creature.position.x && path[0].y === creature.position.y) ? path.slice(1) : path;
       if (moveSteps.length > 0) {
+        const dest = moveSteps[moveSteps.length - 1];
+        this.battleLog.addEntry({
+          turn: this.turnNumber + 1,
+          armyIndex: creature.armyAlignment,
+          category: 'move',
+          playerVisible: false,
+          message: `${this.getArmyLogLabel(creature.armyAlignment)}'s ${this.getUnitLogLabel(creature)} moved from ${formatCoords(creature.position)} to ${formatCoords(dest)}.`,
+          debug: {
+            unit: this.getUnitLogLabel(creature),
+            from: { ...creature.position },
+            to: { ...dest },
+            path: moveSteps.map((p) => ({ x: p.x, y: p.y })),
+            moveCost,
+            staminaCost,
+            remainingMovement: creature.stats.remaining_movement,
+            staminaAfter: creature.stats.stamina,
+          },
+        });
         creature.traveledHexesThisAttack = (creature.traveledHexesThisAttack ?? 0) + moveSteps.length;
         this.currentActions.push(new BattleAction(BattleActionType.MOVE, moveSteps, 0, 50, 50, creature));
       }
@@ -1212,6 +1262,15 @@ export class Battle {
       }
     }
 
+    this.battleLog.addEntry({
+      turn: this.turnNumber + 1,
+      armyIndex: this.currentArmyIndex,
+      category: 'turn',
+      playerVisible: false,
+      message: `Turn ${this.turnNumber + 1}: ${this.getArmyLogLabel(this.currentArmyIndex)}'s turn.`,
+      debug: { turnNumber: this.turnNumber + 1, armyIndex: this.currentArmyIndex },
+    });
+
     // Reset units for the army whose turn is now starting, and reset turn-based perks for all units
     for (let i = 0; i < this.creatures.length; i++) {
       this.creatures[i].stats.shield_block_used = false;
@@ -1573,6 +1632,19 @@ export class Battle {
       ? Math.max(minAttackStamina, this.combatConfig.stamina.actionCosts.meleeAttack)
       : Math.max(minAttackStamina, this.combatConfig.stamina.actionCosts.rangedAttack);
     if (attacker.stats.stamina < attackStamina) {
+      this.battleLog.addEntry({
+        turn: this.turnNumber + 1,
+        armyIndex: attacker.armyAlignment,
+        category: 'attack',
+        playerVisible: false,
+        message: `${this.getArmyLogLabel(attacker.armyAlignment)}'s ${this.getUnitLogLabel(attacker)} could not attack at ${formatCoords(originalTargetCoords)} (insufficient stamina: ${attacker.stats.stamina}/${attackStamina}).`,
+        debug: {
+          reason: 'insufficient_stamina',
+          stamina: attacker.stats.stamina,
+          requiredStamina: attackStamina,
+          targetHex: { ...originalTargetCoords },
+        },
+      });
       attacker.stats.remaining_attacks = Math.max(0, attacker.stats.remaining_attacks - 1);
       attacker.stats.remaining_movement = 0;
       return false;
@@ -1681,7 +1753,11 @@ export class Battle {
 
     const totalBaseDamage = attacker.getRandomAttackDamageRanged(this.rng);
     const targetDamages: Array<{ target: Creature; damage: number; flankStatus: HexFlankStatus }> = [];
+    const detailLines: string[] = [];
+    const hitDebugRecords: Array<Record<string, unknown>> = [];
     let volleyTotalDamage = 0;
+    const attackerName = this.getUnitLogLabel(attacker);
+    const attackerArmy = this.getArmyLogLabel(attacker.armyAlignment);
 
     for (const [defender, count] of targetHitCounts.entries()) {
       const proportion = count / totalArrows;
@@ -1710,14 +1786,73 @@ export class Battle {
 
       targetDamages.push({ target: defender, damage, flankStatus });
       this.hookDoingAttack(attacker, defender, damage, BattleActionType.ATTACK_RANGED, flankStatus, false);
+      const hpBefore = defender.stats.remaining_health;
       const { modelsLost } = defender.takeDamage(damage);
       this.totalDamageDealt[attacker.armyAlignment] += damage;
+
+      const isCollateral = defender !== intendedTarget;
+      const defenderName = this.getUnitLogLabel(defender);
+      const defenderArmy = this.getArmyLogLabel(defender.armyAlignment);
+      if (isCollateral) {
+        detailLines.push(
+          `- ${attackerName} attack did ${damage} collateral damage to ${defenderArmy}'s ${defenderName} at ${formatCoords(defender.pos)}.`
+        );
+      } else {
+        detailLines.push(
+          `- ${attackerName} attack did ${damage} damage to ${defenderName} at ${formatCoords(defender.pos)}.`
+        );
+      }
+      hitDebugRecords.push({
+        defender: defenderName,
+        defenderArmyIndex: defender.armyAlignment,
+        defenderPos: { ...defender.pos },
+        isCollateral,
+        projectilesHit: count,
+        proportion,
+        targetArmor,
+        flankStatus,
+        facingBonus,
+        damage,
+        hpBefore,
+        hpAfter: defender.stats.remaining_health,
+        modelsLost,
+      });
 
       const casualtyThreshold = Math.max(1, Math.floor(defender.stats.model_count * this.combatConfig.morale.casualtyThresholdRatio));
       if (modelsLost >= casualtyThreshold || defender.stats.stamina <= 0) {
         this.checkMorale(defender, modelsLost);
       }
     }
+
+    const intendedLabel = intendedTarget
+      ? `${this.getArmyLogLabel(intendedTarget.armyAlignment)}'s ${this.getUnitLogLabel(intendedTarget)}`
+      : 'hex';
+    this.battleLog.addEntry({
+      turn: this.turnNumber + 1,
+      armyIndex: attacker.armyAlignment,
+      category: 'attack',
+      playerVisible: detailLines.length > 0,
+      message: `${attackerArmy}'s ${attackerName} fired at ${intendedLabel} at ${formatCoords(originalTargetCoords)}.`,
+      details: detailLines,
+      debug: {
+        attackType: 'ATTACK_RANGED',
+        attacker: attackerName,
+        attackerPos: { ...attacker.pos },
+        intendedHex: { ...originalTargetCoords },
+        totalArrows,
+        randomValues: {
+          baseDamageRoll: totalBaseDamage,
+          scatterChance: this.combatConfig.ranged.scatterChance,
+          scatteredCount: projectiles.filter((p) => p.isScatter).length,
+          projectiles: projectiles.map((p) => ({
+            targetHex: { ...p.targetHex },
+            isScatter: p.isScatter,
+            hitUnit: p.hitCreature ? this.getUnitLogLabel(p.hitCreature) : null,
+          })),
+        },
+        hits: hitDebugRecords,
+      },
+    });
 
     this.hookDoingAttackRanged?.({
       attacker,
@@ -1827,6 +1962,24 @@ export class Battle {
     attacker.consumeStamina(totalStamina);
     this.totalStaminaSpent[attacker.armyAlignment] += totalStamina;
 
+    const qdTarget = this.getCreatureAtPosition(targetCoords)?.creature;
+    const qdTargetLabel = qdTarget
+      ? `${this.getArmyLogLabel(qdTarget.armyAlignment)}'s ${this.getUnitLogLabel(qdTarget)}`
+      : 'hex';
+    this.battleLog.addEntry({
+      turn: this.turnNumber + 1,
+      armyIndex: attacker.armyAlignment,
+      category: 'skill',
+      playerVisible: true,
+      message: `${this.getArmyLogLabel(attacker.armyAlignment)}'s ${this.getUnitLogLabel(attacker)} used skill quick draw on ${qdTargetLabel} at ${formatCoords(targetCoords)}.`,
+      debug: {
+        skill: 'quick draw',
+        attacker: this.getUnitLogLabel(attacker),
+        targetCoords: { ...targetCoords },
+        staminaCost: totalStamina,
+      },
+    });
+
     this.makeCreatureFaceTargetIfNeeded(attacker, targetCoords);
 
     // First shot
@@ -1906,6 +2059,24 @@ export class Battle {
       const totalStamina = this.getQuickDrawStaminaCost();
       attacker.consumeStamina(totalStamina);
       this.totalStaminaSpent[attacker.armyAlignment] += totalStamina;
+
+      const qdTarget = this.getCreatureAtPosition(targetCoords)?.creature;
+      const qdTargetLabel = qdTarget
+        ? `${this.getArmyLogLabel(qdTarget.armyAlignment)}'s ${this.getUnitLogLabel(qdTarget)}`
+        : 'hex';
+      this.battleLog.addEntry({
+        turn: this.turnNumber + 1,
+        armyIndex: attacker.armyAlignment,
+        category: 'skill',
+        playerVisible: true,
+        message: `${this.getArmyLogLabel(attacker.armyAlignment)}'s ${this.getUnitLogLabel(attacker)} used skill quick draw on ${qdTargetLabel} at ${formatCoords(targetCoords)}.`,
+        debug: {
+          skill: 'quick draw',
+          attacker: this.getUnitLogLabel(attacker),
+          targetCoords: { ...targetCoords },
+          staminaCost: totalStamina,
+        },
+      });
 
       // Volley 1: 2D animation, 3D projectiles/sound via hook, and damage calculation
       this.nextRenderUpdate.animationAtCoords = new AnimationAtCoords(AnimationType.ATTACK_RANGED, targetCoords);
@@ -2019,7 +2190,7 @@ export class Battle {
     traveledHexes: number = 0
   ) {
     const surrounded = computeSurroundedArmorPenalty(target, this.hexMap, this.creatures);
-    const { damage, flankStatus } = executeAttackCalculation({
+    const { damage, baseDamage, targetArmor, flankStatus, facingBonus } = executeAttackCalculation({
       attacker: source,
       defender: target,
       attackType,
@@ -2033,8 +2204,39 @@ export class Battle {
     });
 
     this.hookDoingAttack(source, target, damage, attackType, flankStatus, attackType === BattleActionType.COUNTER_ATTACK_MELEE);
+    const hpBefore = target.stats.remaining_health;
     const { modelsLost } = target.takeDamage(damage);
     this.totalDamageDealt[source.armyAlignment] += damage;
+
+    const isCounter = attackType === BattleActionType.COUNTER_ATTACK_MELEE;
+    const verb = isCounter ? 'counterattacked' : 'attacked';
+    this.battleLog.addEntry({
+      turn: this.turnNumber + 1,
+      armyIndex: source.armyAlignment,
+      category: 'attack',
+      playerVisible: true,
+      message: `${this.getArmyLogLabel(source.armyAlignment)}'s ${this.getUnitLogLabel(source)} ${verb} ${this.getArmyLogLabel(target.armyAlignment)}'s ${this.getUnitLogLabel(target)} at ${formatCoords(target.pos)} for ${damage} damage.`,
+      debug: {
+        attackType: isCounter ? 'COUNTER_ATTACK_MELEE' : 'ATTACK_MELEE',
+        attacker: this.getUnitLogLabel(source),
+        attackerPos: { ...source.pos },
+        defender: this.getUnitLogLabel(target),
+        defenderPos: { ...target.pos },
+        randomValues: { baseDamageRoll: baseDamage },
+        defense: {
+          targetArmor,
+          surroundedArmorPenalty: surrounded.penalty,
+          flankStatus,
+          facingBonus,
+        },
+        customMultiplier,
+        traveledHexes,
+        damage,
+        hpBefore,
+        hpAfter: target.stats.remaining_health,
+        modelsLost,
+      },
+    });
 
     // Check if target panicked or routing from FragileLine or taken damage
     if (target.isPanickedOrRouting && (target.stats.remaining_movement > 0 || target.stats.remaining_attacks > 0)) {
@@ -2068,11 +2270,13 @@ export class Battle {
 
     const effectiveMorale = creature.stats.morale + heroBonus;
     const failRoll = this.rng.range(1, 30);
+    const failed = failRoll > effectiveMorale;
+    let moraleDrop = 0;
 
-    if (failRoll > effectiveMorale) {
+    if (failed) {
       const fragileLoss = creature.hasTrait("FragileLine") ? (this.traitsConfig.fragileLine.extraMoraleLoss || 0) : 0;
-      const drop = Math.max(1, modelsLost > 0 ? modelsLost * 2 : 2) + fragileLoss;
-      creature.consumeMorale(drop);
+      moraleDrop = Math.max(1, modelsLost > 0 ? modelsLost * 2 : 2) + fragileLoss;
+      creature.consumeMorale(moraleDrop);
       const state = creature.stats.morale_state;
       if (state === MoraleState.PANICKED || state === MoraleState.ROUTING) {
         creature.stats.remaining_movement = 0;
@@ -2081,6 +2285,30 @@ export class Battle {
         this.hookMoraleBreak?.(creature, state);
       }
     }
+
+    const resultingState = creature.stats.morale_state;
+    const broke = failed && (resultingState === MoraleState.PANICKED || resultingState === MoraleState.ROUTING);
+    this.battleLog.addEntry({
+      turn: this.turnNumber + 1,
+      armyIndex: creature.armyAlignment,
+      category: 'morale',
+      playerVisible: broke,
+      message: broke
+        ? `${this.getArmyLogLabel(creature.armyAlignment)}'s ${this.getUnitLogLabel(creature)} at ${formatCoords(creature.pos)} became ${resultingState.toLowerCase()}!`
+        : `${this.getArmyLogLabel(creature.armyAlignment)}'s ${this.getUnitLogLabel(creature)} morale check (${failed ? 'failed' : 'passed'}).`,
+      debug: {
+        unit: this.getUnitLogLabel(creature),
+        position: { ...creature.pos },
+        randomValues: { moraleRoll: failRoll },
+        effectiveMorale,
+        heroBonus,
+        modelsLost,
+        failed,
+        moraleDrop,
+        moraleAfter: creature.stats.morale,
+        moraleState: resultingState,
+      },
+    });
   }
 
   /**
@@ -2090,6 +2318,19 @@ export class Battle {
    * - The unit which dealt the killing blow receives +2 morale if attacked in melee, or +1 morale if attacked in ranged combat.
    */
   public handleSquadDeath(victim: Creature, killer?: Creature | null, isMelee: boolean = true): void {
+    this.battleLog.addEntry({
+      turn: this.turnNumber + 1,
+      armyIndex: victim.armyAlignment,
+      category: 'death',
+      playerVisible: true,
+      message: `${this.getArmyLogLabel(victim.armyAlignment)}'s ${this.getUnitLogLabel(victim)} was eliminated at ${formatCoords(victim.pos)}.`,
+      debug: {
+        victim: this.getUnitLogLabel(victim),
+        victimPos: { ...victim.pos },
+        killer: killer ? this.getUnitLogLabel(killer) : null,
+        isMelee,
+      },
+    });
     const squadDeathConfig = this.combatConfig?.morale?.squadDeath;
     const allyLoss = squadDeathConfig?.neighbourAllyLoss
       ?? (this.combatConfig?.morale as any)?.neighbourAllyLoss
@@ -2486,6 +2727,26 @@ export class Battle {
     if (this.totalDamageDealt && source.armyAlignment in this.totalDamageDealt) {
       this.totalDamageDealt[source.armyAlignment] += damage;
     }
+
+    const skillLabel = (ability.name || ability.id || 'skill').toLowerCase();
+    const casterName = this.getUnitLogLabel(source);
+    const targetName = this.getUnitLogLabel(target);
+    this.battleLog.addEntry({
+      turn: this.turnNumber + 1,
+      armyIndex: source.armyAlignment,
+      category: 'skill',
+      playerVisible: true,
+      message: `${this.getArmyLogLabel(source.armyAlignment)}'s ${casterName} used skill ${skillLabel} on ${this.getArmyLogLabel(target.armyAlignment)}'s ${targetName} at ${formatCoords(target.pos)}.`,
+      details: [`- ${casterName} ${skillLabel} did ${damage} damage to ${targetName} at ${formatCoords(target.pos)}.`],
+      debug: {
+        skill: skillLabel,
+        randomValues: { damageRoll: sourceDamage },
+        targetArmor,
+        flankStatus,
+        damage,
+        modelsLost,
+      },
+    });
     const casualtyThreshold = Math.max(1, Math.floor(target.stats.model_count * this.combatConfig.morale.casualtyThresholdRatio));
     if (modelsLost >= casualtyThreshold || target.stats.stamina <= 0) {
       this.checkMorale(target, modelsLost);
@@ -2545,6 +2806,24 @@ export class Battle {
       amount: healResult.healed,
       ability,
       moraleBoost,
+    });
+
+    const healSkillName = (ability.name || ability.id || 'heal').toLowerCase();
+    this.battleLog.addEntry({
+      turn: this.turnNumber + 1,
+      armyIndex: source.armyAlignment,
+      category: 'skill',
+      playerVisible: true,
+      message: `${this.getArmyLogLabel(source.armyAlignment)}'s ${this.getUnitLogLabel(source)} used skill ${healSkillName} on ${this.getArmyLogLabel(target.armyAlignment)}'s ${this.getUnitLogLabel(target)} at ${formatCoords(target.pos)}.`,
+      details: [`- healed ${healResult.healed} HP (+${moraleBoost} morale).`],
+      debug: {
+        skill: healSkillName,
+        healPerModel,
+        availableHealers,
+        healAmount,
+        healed: healResult.healed,
+        moraleBoost,
+      },
     });
 
     this.deductCostForAbilityUseByCreature(ability, source);
@@ -2651,16 +2930,55 @@ export class Battle {
     if (!active || !active.isAlive) return false;
     if (active.armyAlignment !== this.currentArmyIndex) return false;
     if (active.stats.stamina <= 0 || active.exhaustionState === ExhaustionState.DEPLETED) {
+      this.battleLog.addEntry({
+        turn: this.turnNumber + 1,
+        armyIndex: active.armyAlignment,
+        category: 'retreat',
+        playerVisible: false,
+        message: `${this.getArmyLogLabel(active.armyAlignment)}'s ${this.getUnitLogLabel(active)} could not retreat at ${formatCoords(active.position)} (no stamina / depleted).`,
+        debug: {
+          unit: this.getUnitLogLabel(active),
+          position: { ...active.position },
+          blockedReason: active.stats.stamina <= 0 ? 'no_stamina' : 'depleted',
+          stamina: active.stats.stamina,
+          exhaustionState: active.exhaustionState,
+          remainingMovement: active.live_stats.remaining_movement,
+        },
+      });
       return false;
     }
 
     const retreatPoints = this.getRetreatPoints(active.armyAlignment);
-    if (!retreatPoints || retreatPoints.length === 0) return false;
+    if (!retreatPoints || retreatPoints.length === 0) {
+      this.battleLog.addEntry({
+        turn: this.turnNumber + 1,
+        armyIndex: active.armyAlignment,
+        category: 'retreat',
+        playerVisible: false,
+        message: `${this.getArmyLogLabel(active.armyAlignment)}'s ${this.getUnitLogLabel(active)} could not retreat (no retreat points).`,
+        debug: { unit: this.getUnitLogLabel(active), blockedReason: 'no_retreat_points' },
+      });
+      return false;
+    }
 
     const alreadyAtRetreat = retreatPoints.some(
       (p) => p.x === active.position.x && p.y === active.position.y
     );
     if (!alreadyAtRetreat && active.live_stats.remaining_movement <= 0) {
+      this.battleLog.addEntry({
+        turn: this.turnNumber + 1,
+        armyIndex: active.armyAlignment,
+        category: 'retreat',
+        playerVisible: false,
+        message: `${this.getArmyLogLabel(active.armyAlignment)}'s ${this.getUnitLogLabel(active)} could not retreat at ${formatCoords(active.position)} (no remaining movement).`,
+        debug: {
+          unit: this.getUnitLogLabel(active),
+          position: { ...active.position },
+          blockedReason: 'no_movement',
+          stamina: active.stats.stamina,
+          remainingMovement: active.live_stats.remaining_movement,
+        },
+      });
       return false;
     }
 
@@ -2908,6 +3226,23 @@ export class Battle {
       creature.moraleState !== MoraleState.ROUTING;
 
     if (creature.stats.stamina <= 0 || creature.exhaustionState === ExhaustionState.DEPLETED) {
+      this.battleLog.addEntry({
+        turn: this.turnNumber + 1,
+        armyIndex: creature.armyAlignment,
+        category: 'retreat',
+        playerVisible: false,
+        message: `${this.getArmyLogLabel(creature.armyAlignment)}'s ${this.getUnitLogLabel(creature)} did not retreat from ${formatCoords(creature.position)} (no stamina / depleted).`,
+        debug: {
+          unit: this.getUnitLogLabel(creature),
+          position: { ...creature.position },
+          blockedReason: creature.stats.stamina <= 0 ? 'no_stamina' : 'depleted',
+          stamina: creature.stats.stamina,
+          exhaustionState: creature.exhaustionState,
+          remainingMovement: creature.stats.remaining_movement,
+          moraleState: creature.moraleState,
+          isOrderedRetreat,
+        },
+      });
       if (!isOrderedRetreat) {
         creature.stats.remaining_movement = 0;
       }
@@ -2927,6 +3262,19 @@ export class Battle {
       (p) => p.x === creature.position.x && p.y === creature.position.y
     );
     if (alreadyAtRetreat) {
+      this.battleLog.addEntry({
+        turn: this.turnNumber + 1,
+        armyIndex: creature.armyAlignment,
+        category: 'retreat',
+        playerVisible: true,
+        message: `${this.getArmyLogLabel(creature.armyAlignment)}'s ${this.getUnitLogLabel(creature)} retreated from the battlefield at ${formatCoords(creature.position)}.`,
+        debug: {
+          unit: this.getUnitLogLabel(creature),
+          position: { ...creature.position },
+          escaped: true,
+          stepsTaken: 0,
+        },
+      });
       creature.stats.remaining_movement = 0;
       this.handleCreatureRetreated(creature);
       return true;
@@ -2938,11 +3286,29 @@ export class Battle {
     }
 
     if (remainingMovement <= 0) {
+      this.battleLog.addEntry({
+        turn: this.turnNumber + 1,
+        armyIndex: creature.armyAlignment,
+        category: 'retreat',
+        playerVisible: false,
+        message: `${this.getArmyLogLabel(creature.armyAlignment)}'s ${this.getUnitLogLabel(creature)} did not retreat from ${formatCoords(creature.position)} (no remaining movement).`,
+        debug: {
+          unit: this.getUnitLogLabel(creature),
+          position: { ...creature.position },
+          blockedReason: 'no_movement',
+          stamina: creature.stats.stamina,
+          exhaustionState: creature.exhaustionState,
+          remainingMovement,
+          isOrderedRetreat,
+        },
+      });
       return false;
     }
 
+    const startPos = { ...creature.position };
     const path = this.findRetreatPath(creature, retreatPoints, remainingMovement, creature.stats.stamina);
     let stepsTaken = 0;
+    const walkedPath: Coords[] = [];
 
     for (const step of path) {
       // Match BattleHexMapPath movement rules: as long as a unit has remainingMovement > 0,
@@ -2957,6 +3323,7 @@ export class Battle {
       this.totalStaminaSpent[creature.armyAlignment] += step.staminaCost;
       creature.position = { x: step.coords.x, y: step.coords.y };
       creature.facingDirection = step.dir;
+      walkedPath.push({ x: step.coords.x, y: step.coords.y });
       stepsTaken++;
       this.clearPositionBuffs(creature);
       this.setPositionBuffs(creature, creature.pos);
@@ -2965,11 +3332,49 @@ export class Battle {
 
       // Reached any designated retreat point for its side -> remove from battle
       if (retreatPoints.some((p) => p.x === creature.position.x && p.y === creature.position.y)) {
+        this.battleLog.addEntry({
+          turn: this.turnNumber + 1,
+          armyIndex: creature.armyAlignment,
+          category: 'retreat',
+          playerVisible: true,
+          message: `${this.getArmyLogLabel(creature.armyAlignment)}'s ${this.getUnitLogLabel(creature)} retreated from the battlefield at ${formatCoords(creature.position)}.`,
+          debug: {
+            unit: this.getUnitLogLabel(creature),
+            from: startPos,
+            to: { ...creature.position },
+            path: walkedPath,
+            stepsTaken,
+            escaped: true,
+            staminaAfter: creature.stats.stamina,
+          },
+        });
         creature.stats.remaining_movement = 0;
         this.handleCreatureRetreated(creature);
         return true;
       }
     }
+
+    this.battleLog.addEntry({
+      turn: this.turnNumber + 1,
+      armyIndex: creature.armyAlignment,
+      category: 'retreat',
+      playerVisible: false,
+      message:
+        stepsTaken > 0
+          ? `${this.getArmyLogLabel(creature.armyAlignment)}'s ${this.getUnitLogLabel(creature)} retreated from ${formatCoords(startPos)} to ${formatCoords(creature.position)}.`
+          : `${this.getArmyLogLabel(creature.armyAlignment)}'s ${this.getUnitLogLabel(creature)} could not advance toward retreat from ${formatCoords(startPos)} (path blocked or insufficient stamina).`,
+      debug: {
+        unit: this.getUnitLogLabel(creature),
+        from: startPos,
+        to: { ...creature.position },
+        path: walkedPath,
+        stepsTaken,
+        escaped: false,
+        blockedReason: stepsTaken === 0 ? 'path_blocked_or_insufficient_stamina' : undefined,
+        staminaAfter: creature.stats.stamina,
+        remainingMovement,
+      },
+    });
 
     // If an ordered-retreat unit could not take any step (e.g., boxed in or Winded next to
     // costly terrain), leave remaining_movement intact so turn-end rest-by-default can restore stamina.

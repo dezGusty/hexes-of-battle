@@ -2,12 +2,20 @@ import * as THREE from 'three';
 import { HexDirection } from '../../shared/hex-map';
 import { UnitAnimationState, UnitVisualFormat } from '../types';
 import { IUnitVisual } from './unit-visual-interface';
+import {
+  IDLE_MIXER_THROTTLE_MS,
+  installSkeletonDirtyGuardsInSubtree,
+  markSubtreeSkeletonsDirty,
+  SharedSkeletonRig,
+} from './shared-squad-skeleton';
 
 export interface MeshRigidOptions {
   meshOrGroup: THREE.Object3D;
   scale?: number;
   initialFacing?: HexDirection;
   animOffsetMs?: number;
+  sharedRig?: SharedSkeletonRig;
+  detachRigFactory?: () => THREE.Object3D;
 }
 
 /**
@@ -42,19 +50,29 @@ export class MeshRigidVisual implements IUnitVisual {
   public isMounted: boolean = false;
   private restRotations: Map<THREE.Object3D, THREE.Euler> = new Map();
   private glbMixer: THREE.AnimationMixer | null = null;
+  private glbSkeletons: THREE.Skeleton[] = [];
   private glbActions: Partial<Record<UnitAnimationState, THREE.AnimationAction>> = {};
   private activeGlbAction: THREE.AnimationAction | null = null;
   private moveTimeScale: number = 1;
+  private sharedRig: SharedSkeletonRig | null = null;
+  private detachRigFactory?: () => THREE.Object3D;
+  private idleAccumMs: number = 0;
+  public glbMixerUpdateCount: number = 0;
 
   constructor(options: MeshRigidOptions) {
     this.model = options.meshOrGroup;
     this.baseScale = options.scale ?? 0.7;
     this.animOffsetMs = options.animOffsetMs ?? 0;
+    this.sharedRig = options.sharedRig ?? null;
+    this.detachRigFactory = options.detachRigFactory;
+    this.idleAccumMs = this.animOffsetMs % IDLE_MIXER_THROTTLE_MS;
     this.model.scale.multiplyScalar(this.baseScale);
     this.object3D.add(this.model);
 
     this.cacheArticulatedParts();
-    this.initGlbAnimations();
+    if (!this.sharedRig) {
+      this.initGlbAnimations();
+    }
 
     if (options.initialFacing) {
       this.setFacing(options.initialFacing);
@@ -67,6 +85,9 @@ export class MeshRigidVisual implements IUnitVisual {
     if (!mixer || !clips || clips.length === 0) return;
 
     this.glbMixer = mixer;
+    this.glbSkeletons =
+      (this.model.userData?.glbSkeletons as THREE.Skeleton[] | undefined) ??
+      installSkeletonDirtyGuardsInSubtree(this.model);
     const findClip = (exact: string, pattern: RegExp) =>
       clips.find((c) => c.name === exact) ?? clips.find((c) => pattern.test(c.name));
 
@@ -119,11 +140,13 @@ export class MeshRigidVisual implements IUnitVisual {
   }
 
   public hasMoveAnimation(): boolean {
-    return Boolean(this.glbActions.walk);
+    return this.sharedRig ? this.sharedRig.hasMoveAnimation() : Boolean(this.glbActions.walk);
   }
 
   public getMoveAnimationDurationSec(): number {
-    return this.glbActions.walk?.getClip().duration ?? 0;
+    return this.sharedRig
+      ? this.sharedRig.getMoveAnimationDurationSec()
+      : (this.glbActions.walk?.getClip().duration ?? 0);
   }
 
   public setMoveAnimationTimeScale(timeScale: number): void {
@@ -134,11 +157,13 @@ export class MeshRigidVisual implements IUnitVisual {
   }
 
   public hasDeathAnimation(): boolean {
-    return Boolean(this.glbActions.die);
+    return this.sharedRig ? this.sharedRig.hasDeathAnimation() : Boolean(this.glbActions.die);
   }
 
   public getDeathAnimationDurationSec(): number {
-    return this.glbActions.die?.getClip().duration ?? 0;
+    return this.sharedRig
+      ? this.sharedRig.getDeathAnimationDurationSec()
+      : (this.glbActions.die?.getClip().duration ?? 0);
   }
 
   public setDeathAnimationTimeScale(timeScale: number): void {
@@ -149,10 +174,35 @@ export class MeshRigidVisual implements IUnitVisual {
   }
 
   public isDeathAnimationFinished(): boolean {
-    if (!this.glbActions.die) return true;
+    if (!this.hasDeathAnimation()) return true;
     if (this.animState !== 'die') return false;
     const durMs = (this.getDeathAnimationDurationSec() * 1000) / Math.max(0.01, this.deathTimeScale);
     return durMs <= 0 || this.animTimer >= durMs;
+  }
+
+  public isUsingSharedRig(): boolean {
+    return this.sharedRig !== null;
+  }
+
+  private detachFromSharedRig(): void {
+    if (!this.sharedRig || !this.detachRigFactory) return;
+    const oldModel = this.model;
+    const oldVisible = oldModel.visible;
+    this.sharedRig.unregisterStaticProxiesUnder(oldModel);
+    this.object3D.remove(oldModel);
+    this.sharedRig = null;
+
+    const privateModel = this.detachRigFactory();
+    privateModel.scale.multiplyScalar(this.baseScale);
+    privateModel.visible = oldVisible;
+    this.model = privateModel;
+    this.object3D.add(this.model);
+    this.glbActions = {};
+    this.activeGlbAction = null;
+    this.initGlbAnimations();
+    if (this.glbActions.die) {
+      this.glbActions.die.setEffectiveTimeScale(this.deathTimeScale);
+    }
   }
 
   public setAnimOffsetMs(offsetMs: number): void {
@@ -270,6 +320,16 @@ export class MeshRigidVisual implements IUnitVisual {
     this.animTimer = 0;
     this.animDuration = durationMs;
 
+    if (this.sharedRig) {
+      if (state === 'die') {
+        // Lazily detach into a private skeleton/mixer only for this dying soldier
+        this.detachFromSharedRig();
+      } else {
+        // Shared squad rig drives idle/walk/attack/rest once per phase bucket
+        return;
+      }
+    }
+
     if (this.glbMixer) {
       const next = this.glbActions[state] ?? this.glbActions.idle;
       if (next && (state === 'attack_ranged' || state === 'attack_melee')) {
@@ -290,6 +350,9 @@ export class MeshRigidVisual implements IUnitVisual {
       } else if (next && state === 'walk') {
         next.setEffectiveTimeScale(scale);
       }
+      this.idleAccumMs = 0;
+      this.glbMixer.update(0);
+      markSubtreeSkeletonsDirty(this.glbSkeletons);
       return;
     }
 
@@ -336,10 +399,42 @@ export class MeshRigidVisual implements IUnitVisual {
 
   public update(deltaMs: number): void {
     this.animTimer += deltaMs;
+
+    // Bound soldiers share their squad's animated skeleton rigs (updated once per bucket)
+    if (this.sharedRig) {
+      return;
+    }
+
     if (this.glbMixer) {
+      // Sleep hidden units
+      if (!this.object3D.visible || !this.model.visible) {
+        return;
+      }
+      // Sleep finished death animations (static corpses need zero mixer updates)
+      if (this.animState === 'die') {
+        const durMs = (this.getDeathAnimationDurationSec() * 1000) / Math.max(0.01, this.deathTimeScale);
+        if (durMs > 0 && this.animTimer - deltaMs >= durMs) {
+          return;
+        }
+      }
+      // Throttle slow idle stance updates (~25 Hz); active states run at full frame rate
+      if (this.animState === 'idle') {
+        this.idleAccumMs += deltaMs;
+        if (this.idleAccumMs < IDLE_MIXER_THROTTLE_MS) {
+          return;
+        }
+        const stepSec = this.idleAccumMs / 1000;
+        this.idleAccumMs = 0;
+        this.glbMixer.update(stepSec);
+        this.glbMixerUpdateCount++;
+        markSubtreeSkeletonsDirty(this.glbSkeletons);
+        return;
+      }
+
       this.glbMixer.update(deltaMs / 1000);
+      this.glbMixerUpdateCount++;
+      markSubtreeSkeletonsDirty(this.glbSkeletons);
       if (
-        this.animState !== 'idle' &&
         this.animState !== 'walk' &&
         this.animState !== 'die' &&
         this.animDuration > 0 &&
@@ -517,6 +612,15 @@ export class MeshRigidVisual implements IUnitVisual {
   }
 
   public dispose(): void {
+    if (this.sharedRig) {
+      this.sharedRig.unregisterStaticProxiesUnder(this.model);
+      this.sharedRig = null;
+    }
+    if (this.glbMixer) {
+      this.glbMixer.stopAllAction();
+      this.glbMixer.uncacheRoot(this.model);
+      this.glbMixer = null;
+    }
     this.model.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
         const mesh = child as THREE.Mesh;
