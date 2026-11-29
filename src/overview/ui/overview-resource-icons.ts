@@ -1,6 +1,8 @@
 import { Assets, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 
-export type ResourceIconKey = 'money' | 'food' | 'lumber' | 'stone' | 'iron';
+export type HudResourceIconKey = 'money' | 'food' | 'lumber' | 'stone' | 'iron';
+
+export type ResourceIconKey = HudResourceIconKey | 'population';
 
 export interface ResourceIconMeta {
   key: ResourceIconKey;
@@ -39,6 +41,12 @@ export const RESOURCE_ICON_META: Record<ResourceIconKey, ResourceIconMeta> = {
     path: 'ui/resources/iron.png',
     label: 'Iron',
     description: 'Forged metal used for recruiting troops and fortifying defenses.',
+  },
+  population: {
+    key: 'population',
+    path: 'ui/resources/population.png',
+    label: 'Population',
+    description: 'Regional townsfolk providing workforce and recruits for armies.',
   },
 };
 

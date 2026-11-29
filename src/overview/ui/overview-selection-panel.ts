@@ -291,7 +291,8 @@ export class OverviewSelectionPanel {
       this.activeFocusKind = 'other';
       this.titleText.text = formatLabel(hex.resourceBuilding);
       this.subtitleText.text = `Region: ${regionName} (${ownerLabel(region?.ownerPlayerId)}) • (${coords.x}, ${coords.y})`;
-      lines.push(`Assigned Workers: ${hex.assignedWorkers}`);
+      const pct = region ? (region.industryAllocations?.[hex.resourceBuilding] ?? 0) * 5 : 0;
+      lines.push(`Region Allocation: ${pct}% (${hex.assignedWorkers} workers here)`);
       lines.push(`Terrain: ${formatLabel(hex.terrain)}`);
     } else if (hex.isAgriculturalPlot) {
       this.activeFocusKind = 'other';
@@ -299,7 +300,18 @@ export class OverviewSelectionPanel {
       const crop = opt === 'none' ? 'Unassigned' : formatLabel(opt);
       this.titleText.text = `Agricultural Plot (${crop})`;
       this.subtitleText.text = `Region: ${regionName} (${ownerLabel(region?.ownerPlayerId)}) • (${coords.x}, ${coords.y})`;
-      lines.push(`Assigned Workers: ${hex.assignedWorkers}`);
+      const indKey =
+        opt === 'wheat'
+          ? 'wheat_farm'
+          : opt === 'cattle'
+            ? 'cow_farm'
+            : opt === 'sheep'
+              ? 'sheep_farm'
+              : opt === 'horses'
+                ? 'horse_farm'
+                : null;
+      const pct = region && indKey ? (region.industryAllocations?.[indKey] ?? 0) * 5 : 0;
+      lines.push(`Region Allocation: ${pct}% (${hex.assignedWorkers} workers here)`);
       lines.push(`Terrain: ${formatLabel(hex.terrain)}`);
     }
 

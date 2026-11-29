@@ -18,9 +18,9 @@ import {
 } from './overview-battle-prompt-panel';
 import {
   createOverviewResourceBadge,
+  HudResourceIconKey,
   OverviewResourceBadge,
   OverviewResourceTooltip,
-  ResourceIconKey,
 } from './overview-resource-icons';
 import { OverviewSelectionKind } from '../../render3d/overview/overview-view-3d';
 import { OverviewSelectionPanel } from './overview-selection-panel';
@@ -58,7 +58,7 @@ export class OverviewHud2D {
   private readonly victoryText: Text;
 
   public readonly resourceTooltip: OverviewResourceTooltip;
-  public readonly resourceBadges: Record<ResourceIconKey, OverviewResourceBadge>;
+  public readonly resourceBadges: Record<HudResourceIconKey, OverviewResourceBadge>;
   public readonly merchantPanel: MerchantTradePanel;
   public readonly settlementPanel: SettlementPanel;
   public readonly selectionPanel: OverviewSelectionPanel;
@@ -113,8 +113,8 @@ export class OverviewHud2D {
 
     this.resourceTooltip = new OverviewResourceTooltip(this.uiPlusRenderGroup);
 
-    const badgeKeys: ResourceIconKey[] = ['money', 'food', 'lumber', 'stone', 'iron'];
-    const badges = {} as Record<ResourceIconKey, OverviewResourceBadge>;
+    const badgeKeys: HudResourceIconKey[] = ['money', 'food', 'lumber', 'stone', 'iron'];
+    const badges = {} as Record<HudResourceIconKey, OverviewResourceBadge>;
     badgeKeys.forEach((key, index) => {
       const bx = 320 + index * 135;
       const badge = createOverviewResourceBadge(key, {
@@ -214,7 +214,11 @@ export class OverviewHud2D {
       () => this.refresh(),
       this.resourceTooltip
     );
-    this.settlementPanel = new SettlementPanel(this.container, () => this.refresh());
+    this.settlementPanel = new SettlementPanel(
+      this.container,
+      () => this.refresh(),
+      options.assets?.unitsSheet
+    );
     this.selectionPanel = new OverviewSelectionPanel(this.container, {
       onManageRegion: (regionId) => {
         if (this.campaign) {
@@ -466,6 +470,9 @@ export class OverviewHud2D {
         if (this.merchantPanel.isVisible()) {
           e.preventDefault();
           this.merchantPanel.hide();
+        } else if (this.settlementPanel.isVisible()) {
+          e.preventDefault();
+          this.settlementPanel.hide();
         } else if (this.factionPanel.isVisible()) {
           e.preventDefault();
           this.factionPanel.hide();

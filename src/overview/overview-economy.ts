@@ -5,6 +5,7 @@ import {
   DefenseStructureTier,
   OverviewArmy,
   OverviewHex,
+  OverviewIndustryType,
   OverviewPlayer,
   OverviewResourceType,
   RegionState,
@@ -15,6 +16,89 @@ import {
 export const POPULATION_SOFT_CAP = 2500;
 export const POPULATION_HARD_CAP = 4999;
 export const MAX_SQUADS_PER_ARMY = 8;
+
+/** 50% of population is available as active workforce (children & elderly excluded/lower productivity). */
+export const WORKFORCE_POPULATION_RATIO = 0.5;
+/** Total people-icon slots across all industries in a region (20 icons × 5% = 100%). */
+export const WORKFORCE_SLOT_COUNT = 20;
+/** Percentage of available workforce represented by each people icon. */
+export const WORKFORCE_SLOT_PERCENT = 5;
+/** Each industry location in a region adds 15% (3 slots) to that industry's max allocation. */
+export const INDUSTRY_MAX_SLOTS_PER_LOCATION = 3;
+export const INDUSTRY_MAX_PERCENT_PER_LOCATION =
+  INDUSTRY_MAX_SLOTS_PER_LOCATION * WORKFORCE_SLOT_PERCENT;
+
+export const OVERVIEW_INDUSTRY_ORDER: OverviewIndustryType[] = [
+  'wheat_farm',
+  'cow_farm',
+  'sheep_farm',
+  'horse_farm',
+  'lumber_camp',
+  'quarry',
+  'iron_mine',
+  'gold_mine',
+];
+
+export interface OverviewIndustryMeta {
+  type: OverviewIndustryType;
+  label: string;
+  iconPath: string;
+}
+
+export const OVERVIEW_INDUSTRY_META: Record<OverviewIndustryType, OverviewIndustryMeta> = {
+  wheat_farm: {
+    type: 'wheat_farm',
+    label: 'Wheat Farm',
+    iconPath: 'ui/industries/wheat_farm.png',
+  },
+  cow_farm: {
+    type: 'cow_farm',
+    label: 'Cow Farm',
+    iconPath: 'ui/industries/cow_farm.png',
+  },
+  sheep_farm: {
+    type: 'sheep_farm',
+    label: 'Sheep Farm',
+    iconPath: 'ui/industries/cow_farm.png',
+  },
+  horse_farm: {
+    type: 'horse_farm',
+    label: 'Horse Farm',
+    iconPath: 'ui/industries/cow_farm.png',
+  },
+  lumber_camp: {
+    type: 'lumber_camp',
+    label: 'Lumber Camp',
+    iconPath: 'ui/industries/lumber_camp.png',
+  },
+  quarry: {
+    type: 'quarry',
+    label: 'Quarry',
+    iconPath: 'ui/industries/quarry.png',
+  },
+  iron_mine: {
+    type: 'iron_mine',
+    label: 'Iron Mine',
+    iconPath: 'ui/industries/iron_mine.png',
+  },
+  gold_mine: {
+    type: 'gold_mine',
+    label: 'Gold Mine',
+    iconPath: 'ui/industries/iron_mine.png',
+  },
+};
+
+export interface RegionIndustrySummary {
+  industry: OverviewIndustryType;
+  label: string;
+  iconPath: string;
+  locationCount: number;
+  allocatedSlots: number;
+  allocatedPercent: number;
+  maxSlots: number;
+  maxPercent: number;
+  assignedPeople: number;
+}
 
 const DEFENSE_TAX_MULTIPLIER: Record<DefenseStructureTier, number> = {
   none: 1.0,
@@ -99,11 +183,137 @@ export function getDefenseTaxMultiplier(tier: DefenseStructureTier): number {
 }
 
 export function getMaxWorkforce(region: RegionState): number {
-  return Math.max(1, Math.floor(region.population / 50));
+  return Math.max(1, Math.floor(region.population * WORKFORCE_POPULATION_RATIO));
+}
+
+export function getIndustryForHex(hex: OverviewHex): OverviewIndustryType | null {
+  if (hex.resourceBuilding) {
+    return hex.resourceBuilding;
+  }
+  if (hex.isAgriculturalPlot) {
+    switch (hex.agricultureOption) {
+      case 'wheat':
+        return 'wheat_farm';
+      case 'cattle':
+        return 'cow_farm';
+      case 'sheep':
+        return 'sheep_farm';
+      case 'horses':
+        return 'horse_farm';
+      default:
+        return null;
+    }
+  }
+  return null;
+}
+
+export function getIndustryMaxSlots(locationCount: number): number {
+  return Math.min(
+    WORKFORCE_SLOT_COUNT,
+    Math.max(0, Math.floor(locationCount)) * INDUSTRY_MAX_SLOTS_PER_LOCATION
+  );
+}
+
+export function getIndustryMaxPercent(locationCount: number): number {
+  return getIndustryMaxSlots(locationCount) * WORKFORCE_SLOT_PERCENT;
+}
+
+export function getRegionIndustryCounts(
+  regionHexes: OverviewHex[]
+): Partial<Record<OverviewIndustryType, number>> {
+  const counts: Partial<Record<OverviewIndustryType, number>> = {};
+  for (const hex of regionHexes) {
+    const ind = getIndustryForHex(hex);
+    if (!ind) continue;
+    counts[ind] = (counts[ind] ?? 0) + 1;
+  }
+  return counts;
+}
+
+export function getAllocatedSlotsForIndustry(
+  region: RegionState,
+  industry: OverviewIndustryType,
+  locationCount?: number
+): number {
+  const raw = Math.max(0, Math.floor(region.industryAllocations?.[industry] ?? 0));
+  if (locationCount !== undefined) {
+    return Math.min(raw, getIndustryMaxSlots(locationCount));
+  }
+  return Math.min(raw, WORKFORCE_SLOT_COUNT);
+}
+
+export function getRegionIndustries(
+  region: RegionState,
+  regionHexes: OverviewHex[]
+): RegionIndustrySummary[] {
+  const counts = getRegionIndustryCounts(regionHexes);
+  const workforce = getMaxWorkforce(region);
+  const summaries: RegionIndustrySummary[] = [];
+
+  for (const industry of OVERVIEW_INDUSTRY_ORDER) {
+    const locationCount = counts[industry] ?? 0;
+    if (locationCount <= 0) continue;
+
+    const meta = OVERVIEW_INDUSTRY_META[industry];
+    const maxSlots = getIndustryMaxSlots(locationCount);
+    const allocatedSlots = getAllocatedSlotsForIndustry(region, industry, locationCount);
+    const allocatedPercent = allocatedSlots * WORKFORCE_SLOT_PERCENT;
+    const assignedPeople = Math.round(workforce * (allocatedSlots / WORKFORCE_SLOT_COUNT));
+
+    summaries.push({
+      industry,
+      label: meta.label,
+      iconPath: meta.iconPath,
+      locationCount,
+      allocatedSlots,
+      allocatedPercent,
+      maxSlots,
+      maxPercent: maxSlots * WORKFORCE_SLOT_PERCENT,
+      assignedPeople,
+    });
+  }
+
+  return summaries;
+}
+
+export function getTotalAllocatedSlots(
+  region: RegionState,
+  regionHexes: OverviewHex[]
+): number {
+  return getRegionIndustries(region, regionHexes).reduce(
+    (sum, item) => sum + item.allocatedSlots,
+    0
+  );
+}
+
+export function getTotalAllocatedPercent(
+  region: RegionState,
+  regionHexes: OverviewHex[]
+): number {
+  return getTotalAllocatedSlots(region, regionHexes) * WORKFORCE_SLOT_PERCENT;
 }
 
 export function getTotalAssignedWorkers(regionHexes: OverviewHex[]): number {
   return regionHexes.reduce((sum, hex) => sum + (hex.assignedWorkers || 0), 0);
+}
+
+function syncHexAssignedWorkersForIndustry(
+  region: RegionState,
+  regionHexes: OverviewHex[],
+  industry: OverviewIndustryType,
+  allocatedSlots: number
+): void {
+  const matching = regionHexes.filter((h) => getIndustryForHex(h) === industry);
+  if (matching.length === 0) return;
+
+  const workforce = getMaxWorkforce(region);
+  const totalPeople = Math.round(workforce * (allocatedSlots / WORKFORCE_SLOT_COUNT));
+  const perHex = Math.floor(totalPeople / matching.length);
+  let remainder = totalPeople - perHex * matching.length;
+  for (const hex of matching) {
+    hex.assignedWorkers = perHex + (remainder > 0 ? 1 : 0);
+    if (remainder > 0) remainder--;
+  }
 }
 
 /**
@@ -172,43 +382,44 @@ export function calculateRegionTurnEconomy(
   );
   produced.money += taxMoney;
 
-  for (const hex of regionHexes) {
-    const workers = Math.max(0, hex.assignedWorkers || 0);
-    if (workers <= 0) continue;
+  const workforce = getMaxWorkforce(region);
+  const industries = getRegionIndustries(region, regionHexes);
 
-    switch (hex.resourceBuilding) {
+  for (const item of industries) {
+    if (item.allocatedSlots <= 0) continue;
+    const assignedPeople = workforce * (item.allocatedSlots / WORKFORCE_SLOT_COUNT);
+    const effectiveUnits = assignedPeople / 25;
+
+    switch (item.industry) {
       case 'lumber_camp':
-        produced.lumber += workers * 4;
+        produced.lumber += Math.max(1, Math.round(effectiveUnits * 4));
         break;
       case 'quarry':
-        produced.stone += workers * 3;
+        produced.stone += Math.max(1, Math.round(effectiveUnits * 3));
         break;
       case 'iron_mine':
-        produced.iron += workers * 3;
+        produced.iron += Math.max(1, Math.round(effectiveUnits * 3));
         break;
       case 'gold_mine':
-        produced.money += workers * 15;
+        produced.money += Math.max(1, Math.round(effectiveUnits * 15));
         break;
-    }
-
-    if (hex.isAgriculturalPlot) {
-      switch (hex.agricultureOption) {
-        case 'wheat':
-          produced.grain += workers * 6;
-          produced.food += workers * 6;
-          break;
-        case 'cattle':
-          produced.cattle += workers * 3;
-          produced.food += workers * 7;
-          break;
-        case 'sheep':
-          produced.sheep += workers * 3;
-          produced.food += workers * 5;
-          break;
-        case 'horses':
-          produced.horses += workers * 2;
-          break;
+      case 'wheat_farm': {
+        const amt = Math.max(1, Math.round(effectiveUnits * 6));
+        produced.grain += amt;
+        produced.food += amt;
+        break;
       }
+      case 'cow_farm':
+        produced.cattle += Math.max(1, Math.round(effectiveUnits * 3));
+        produced.food += Math.max(1, Math.round(effectiveUnits * 7));
+        break;
+      case 'sheep_farm':
+        produced.sheep += Math.max(1, Math.round(effectiveUnits * 3));
+        produced.food += Math.max(1, Math.round(effectiveUnits * 5));
+        break;
+      case 'horse_farm':
+        produced.horses += Math.max(1, Math.round(effectiveUnits * 2));
+        break;
     }
   }
 
@@ -220,24 +431,59 @@ export function calculateRegionTurnEconomy(
   };
 }
 
+export function assignIndustryWorkforce(
+  region: RegionState,
+  regionHexes: OverviewHex[],
+  industry: OverviewIndustryType,
+  deltaSlots: number
+): boolean {
+  if (!Number.isFinite(deltaSlots) || deltaSlots === 0) return false;
+  const counts = getRegionIndustryCounts(regionHexes);
+  const locationCount = counts[industry] ?? 0;
+  if (locationCount <= 0) return false;
+
+  const maxSlots = getIndustryMaxSlots(locationCount);
+  const currentSlots = getAllocatedSlotsForIndustry(region, industry, locationCount);
+  const nextSlots = currentSlots + Math.trunc(deltaSlots);
+
+  if (nextSlots < 0 || nextSlots > maxSlots) return false;
+
+  const currentTotal = getTotalAllocatedSlots(region, regionHexes);
+  const nextTotal = currentTotal - currentSlots + nextSlots;
+  if (nextTotal > WORKFORCE_SLOT_COUNT) return false;
+
+  if (!region.industryAllocations) {
+    region.industryAllocations = {};
+  }
+  region.industryAllocations[industry] = nextSlots;
+  syncHexAssignedWorkersForIndustry(region, regionHexes, industry, nextSlots);
+  return true;
+}
+
+export function setIndustryWorkforceSlots(
+  region: RegionState,
+  regionHexes: OverviewHex[],
+  industry: OverviewIndustryType,
+  targetSlots: number
+): boolean {
+  const counts = getRegionIndustryCounts(regionHexes);
+  const locationCount = counts[industry] ?? 0;
+  if (locationCount <= 0) return false;
+  const currentSlots = getAllocatedSlotsForIndustry(region, industry, locationCount);
+  const clampedTarget = Math.max(0, Math.min(getIndustryMaxSlots(locationCount), Math.trunc(targetSlots)));
+  if (clampedTarget === currentSlots) return false;
+  return assignIndustryWorkforce(region, regionHexes, industry, clampedTarget - currentSlots);
+}
+
 export function assignWorkersToHex(
   region: RegionState,
   regionHexes: OverviewHex[],
   targetHex: OverviewHex,
   delta: number
 ): boolean {
-  if (!targetHex.resourceBuilding && !targetHex.isAgriculturalPlot) {
-    return false;
-  }
-  const maxWorkforce = getMaxWorkforce(region);
-  const currentTotal = getTotalAssignedWorkers(regionHexes);
-  const nextWorkers = targetHex.assignedWorkers + delta;
-
-  if (nextWorkers < 0) return false;
-  if (delta > 0 && currentTotal + delta > maxWorkforce) return false;
-
-  targetHex.assignedWorkers = nextWorkers;
-  return true;
+  const industry = getIndustryForHex(targetHex);
+  if (!industry) return false;
+  return assignIndustryWorkforce(region, regionHexes, industry, delta);
 }
 
 export function setHexAgricultureOption(

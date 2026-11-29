@@ -20,6 +20,16 @@ export type ResourceBuildingType = 'lumber_camp' | 'quarry' | 'iron_mine' | 'gol
 
 export type AgricultureOption = 'none' | 'wheat' | 'cattle' | 'sheep' | 'horses';
 
+export type OverviewIndustryType =
+  | 'wheat_farm'
+  | 'cow_farm'
+  | 'sheep_farm'
+  | 'horse_farm'
+  | 'lumber_camp'
+  | 'quarry'
+  | 'iron_mine'
+  | 'gold_mine';
+
 export type DefenseStructureTier = 'none' | 'palisade' | 'keep' | 'castle';
 
 export type OverviewResourceType =
@@ -87,6 +97,8 @@ export interface RegionState {
   defenseCoords?: Coords;
   taxRate: number;
   hexCoords: Coords[];
+  /** Number of 5% workforce slots (0..20 total across region) assigned to each industry */
+  industryAllocations?: Partial<Record<OverviewIndustryType, number>>;
 }
 
 export interface ArmySquad {
