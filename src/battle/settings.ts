@@ -69,10 +69,10 @@ export function getAnimationSpeedMultiplier(speed: number): number {
 }
 
 export class SoundSettings {
-  public musicOn: boolean = false;
+  public musicOn: boolean = true;
   public soundOn: boolean = true;
   public ambientOn: boolean = true;
-  public musicVolume: number = 0.15;
+  public musicVolume: number = 0.4;
   public soundVolume: number = 0.75;
   public ambientVolume: number = 0.75;
 }

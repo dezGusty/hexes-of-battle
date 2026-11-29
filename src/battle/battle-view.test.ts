@@ -178,7 +178,8 @@ describe("UnitStatsPanel Visibility", () => {
     };
 
     const settings = new BattleSettings();
-    expect(settings.sound.musicOn).toBe(false);
+    expect(settings.sound.musicOn).toBe(true);
+    expect(settings.sound.musicVolume).toBe(0.4);
 
     // Toggle music on, change volume, change sound settings, and save
     settings.sound.musicOn = true;
