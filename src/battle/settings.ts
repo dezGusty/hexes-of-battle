@@ -1,6 +1,9 @@
 
 import { WeatherType, normalizeWeatherType } from '../ui/weather-dropdown';
 
+export const GAME_FONT_NAME = 'Modern Antiqua';
+export const GAME_FONT_FAMILY = 'Modern Antiqua, Georgia, serif';
+
 export const MIN_ANIMATION_SPEED = 1;
 export const MAX_ANIMATION_SPEED = 8;
 export const DEFAULT_ANIMATION_SPEED = 8;
@@ -91,12 +94,12 @@ export class DebugSettings {
   public showFps: boolean = true;
   public showSceneInspector: boolean = false;
   public fpsFontSize: number = 14;
-  public fpsFontFamily: string = 'GustysSerpents';
+  public fpsFontFamily: string = GAME_FONT_NAME;
   public fpsColor: string = '#ffffff';
   public fpsAlpha: number = 0.7;
   public fpsPosition: { x: number; y: number } = { x: 136, y: 2 };
   public coordsFontSize: number = 14;
-  public coordsFontFamily: string = 'GustysSerpents, sans-serif';
+  public coordsFontFamily: string = GAME_FONT_FAMILY;
   public coordsColor: string = '#ffffff';
   public coordsStrokeColor: string = '#000000';
   public coordsStrokeWidth: number = 3;
@@ -129,6 +132,17 @@ export function clampCorpseDurationSec(sec: number): number {
 }
 
 export type BattleMapSizeId = '10x7' | '13x9';
+
+export type UnitRosterMode = 'auto' | 'show' | 'hide';
+
+export const DEFAULT_UNIT_ROSTER_MODE: UnitRosterMode = 'auto';
+
+export function normalizeUnitRosterMode(value?: string | null): UnitRosterMode {
+  if (value === 'show' || value === 'hide' || value === 'auto') {
+    return value;
+  }
+  return DEFAULT_UNIT_ROSTER_MODE;
+}
 
 export interface BattleMapSizePreset {
   id: BattleMapSizeId;
@@ -172,6 +186,11 @@ export class BattleSettings {
   public corpseDurationSec: number = DEFAULT_CORPSE_DURATION_SEC;
   public battleMapSize: BattleMapSizeId = DEFAULT_BATTLE_MAP_SIZE_ID;
   public internalResolutionScaling: number = DEFAULT_INTERNAL_RESOLUTION_SCALING;
+  public unitRosterMode: UnitRosterMode = DEFAULT_UNIT_ROSTER_MODE;
+
+  public setUnitRosterMode(mode: UnitRosterMode): void {
+    this.unitRosterMode = normalizeUnitRosterMode(mode);
+  }
 
   public getBattleMapDimensions(): { mapWidth: number; mapHeight: number } {
     const preset = resolveBattleMapSize(this.battleMapSize);
@@ -324,6 +343,11 @@ export class BattleSettings {
       }
     }
 
+    const unitRosterMode = localStorage.getItem('hob.unitRosterMode');
+    if (unitRosterMode !== null) {
+      this.unitRosterMode = normalizeUnitRosterMode(unitRosterMode);
+    }
+
     const hotkeys = localStorage.getItem('hob.hotkeys');
     if (hotkeys) {
       try {
@@ -367,6 +391,7 @@ export class BattleSettings {
       'hob.internalResolutionScaling',
       String(clampInternalResolutionScaling(this.internalResolutionScaling))
     );
+    localStorage.setItem('hob.unitRosterMode', normalizeUnitRosterMode(this.unitRosterMode));
     // Save the hotkeys settings to the browser's local storage
     localStorage.setItem('hob.hotkeys', JSON.stringify(this.hotkeys));
   }

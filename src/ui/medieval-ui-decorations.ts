@@ -394,7 +394,7 @@ export function createMedievalSectionHeader(
   const label = new Text({
     text: titleText,
     style: {
-      fontFamily: "GustysSerpents, Georgia, serif",
+      fontFamily: "Modern Antiqua, Georgia, serif",
       fontSize: 11,
       fontWeight: "bold",
       letterSpacing: 1.5,

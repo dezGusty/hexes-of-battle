@@ -129,7 +129,7 @@ export class HexBoard3D {
 
   private showCoords: boolean = true;
   private coordsFontSize: number = 14;
-  private coordsFontFamily: string = 'GustysSerpents, sans-serif';
+  private coordsFontFamily: string = 'Modern Antiqua, Georgia, serif';
   private coordsColor: string = '#ffffff';
   private coordsStrokeColor: string = '#000000';
   private coordsStrokeWidth: number = 3;

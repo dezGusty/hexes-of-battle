@@ -237,7 +237,7 @@ export function createDamageIndicatorCanvas(
   const iconY = Math.round((48 - iconSize) / 2);
 
   // Measure text
-  ctx.font = 'bold 26px sans-serif';
+  ctx.font = 'bold 26px "Modern Antiqua", Georgia, serif';
   ctx.textBaseline = 'middle';
   const metrics = ctx.measureText(textStr);
   const textWidth = metrics.width;

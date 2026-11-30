@@ -946,11 +946,11 @@ describe('Overview Map Phase 4: OverviewScene3D, Battle Handoff & Campaign Victo
 
     // 3. Re-trigger and click Quick Battle -> expands panel to 2-column summary with unit icons
     scene.handleMoveArmy(playerArmy.id, targetCoords);
-    expect(scene.hud!.battlePromptPanel.currentPanelWidth).toBe(620);
+    expect(scene.hud!.battlePromptPanel.currentPanelWidth).toBe(820);
     scene.hud!.battlePromptPanel.quickBattleButton.container.emit('pointertap', {} as any);
     expect(scene.hud!.battlePromptPanel.isVisible()).toBe(true);
-    expect(scene.hud!.battlePromptPanel.currentPanelWidth).toBe(960);
-    expect(scene.hud!.battlePromptPanel.currentPanelHeight).toBe(680);
+    expect(scene.hud!.battlePromptPanel.currentPanelWidth).toBe(1100);
+    expect(scene.hud!.battlePromptPanel.currentPanelHeight).toBe(740);
     expect(scene.hud!.battlePromptPanel.summaryReportContainer.getChildByLabel('SquadIcon_0_0')).toBeDefined();
     expect(scene.hud!.battlePromptPanel.summaryReportContainer.getChildByLabel('SquadIcon_1_0')).toBeDefined();
     expect(emittedBattles.length).toBe(0);
@@ -3747,6 +3747,49 @@ describe('Overview Map Phase 4: OverviewScene3D, Battle Handoff & Campaign Victo
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
       expect(hud.settlementPanel.isVisible()).toBe(false);
     }
+
+    hud.destroy();
+  });
+
+  it('darkens the full viewport and centers the enlarged battle engagement dialog on wide and tall screens', () => {
+    const hud = new OverviewHud2D(new Container());
+    const panel = hud.battlePromptPanel;
+
+    panel.showPrompt({
+      attackerName: 'Kingdom',
+      defenderName: 'Bandits',
+      attackerSquadCount: 6,
+      defenderSquadCount: 4,
+      regionName: 'Greenvale',
+    });
+
+    // Enlarged prompt panel dimensions
+    expect(panel.currentPanelWidth).toBe(820);
+    expect(panel.currentPanelHeight).toBe(580);
+
+    // Wide-screen (21:9): backdrop covers full width and panel is centered
+    hud.resize(2560, 1080);
+    expect(panel.viewportWidth).toBe(2560);
+    expect(panel.viewportHeight).toBe(1080);
+    const wideBounds = panel.backdrop.getLocalBounds();
+    expect(wideBounds.x).toBeLessThanOrEqual(0);
+    expect(wideBounds.x + wideBounds.width).toBeGreaterThanOrEqual(2560);
+    expect(wideBounds.y).toBeLessThanOrEqual(0);
+    expect(wideBounds.y + wideBounds.height).toBeGreaterThanOrEqual(1080);
+    expect(panel.dialogGroup.x).toBe(Math.round((2560 - 820) / 2));
+    expect(panel.dialogGroup.y).toBe(Math.round((1080 - 580) / 2));
+
+    // Tall vertical resolution (mobile portrait): backdrop covers full height and panel is centered
+    hud.resize(1920, 3400);
+    expect(panel.viewportWidth).toBe(1920);
+    expect(panel.viewportHeight).toBe(3400);
+    const tallBounds = panel.backdrop.getLocalBounds();
+    expect(tallBounds.x).toBeLessThanOrEqual(0);
+    expect(tallBounds.x + tallBounds.width).toBeGreaterThanOrEqual(1920);
+    expect(tallBounds.y).toBeLessThanOrEqual(0);
+    expect(tallBounds.y + tallBounds.height).toBeGreaterThanOrEqual(3400);
+    expect(panel.dialogGroup.x).toBe(Math.round((1920 - 820) / 2));
+    expect(panel.dialogGroup.y).toBe(Math.round((3400 - 580) / 2));
 
     hud.destroy();
   });

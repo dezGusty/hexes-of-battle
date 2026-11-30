@@ -183,7 +183,7 @@ export class UnitStatsPanel {
 
   public static DEFAULT_FONT_STYLE: TextOptions = {
     style: {
-      fontFamily: "GustysSerpents, Georgia, serif",
+      fontFamily: "Modern Antiqua, Georgia, serif",
       fill: { color: "#f5ebd6", alpha: 1 },
       fontSize: 14,
       align: "left",
@@ -292,7 +292,7 @@ export class UnitStatsPanel {
     ...UnitStatsPanel.DEFAULT_FONT_STYLE,
     text: "Unit: ",
     style: {
-      fontFamily: "GustysSerpents, Georgia, serif",
+      fontFamily: "Modern Antiqua, Georgia, serif",
       fontSize: 13,
       fontWeight: "bold",
       fill: { color: "#ffe285", alpha: 1 },
@@ -798,7 +798,7 @@ export class UnitStatsPanel {
       const numLabel = new Text({
         text: `${i + 1}`,
         style: {
-          fontFamily: "GustysSerpents, sans-serif",
+          fontFamily: "Modern Antiqua, Georgia, serif",
           fontSize: 9,
           fill: { color: "#b89b52", alpha: 0.85 },
         },
@@ -914,7 +914,7 @@ export class UnitStatsPanel {
     const label = new Text({
       text: direction === "left" ? "◀" : "▶",
       style: {
-        fontFamily: "GustysSerpents, sans-serif",
+        fontFamily: "Modern Antiqua, Georgia, serif",
         fontSize: 14,
         fontWeight: "bold",
         fill: { color: "#ffe285", alpha: 1 },
@@ -1084,7 +1084,7 @@ export class UnitStatsPanel {
     const label = new Text({
       text: textStr,
       style: {
-        fontFamily: "GustysSerpents, Georgia, serif",
+        fontFamily: "Modern Antiqua, Georgia, serif",
         fontSize: isStandout ? 16 : 12,
         fontWeight: isStandout ? "bold" : "normal",
         fill: { color: isStandout ? "#ffe885" : "#f5e6c4", alpha: 1 },
@@ -1614,7 +1614,7 @@ export class UnitStatsPanel {
         const keyLabel = new Text({
           text: `${index + 1}`,
           style: {
-            fontFamily: "GustysSerpents, sans-serif",
+            fontFamily: "Modern Antiqua, Georgia, serif",
             fontSize: 10,
             fill: { color: "#ffffff", alpha: 0.95 },
             stroke: { color: "#000000", width: 2 },

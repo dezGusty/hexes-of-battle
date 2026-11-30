@@ -66,7 +66,7 @@ export class BattleLogPanel {
     this.toggleArrowText = new Text({
       text: '▲',
       style: {
-        fontFamily: 'sans-serif',
+        fontFamily: 'Modern Antiqua, Georgia, serif',
         fontSize: 13,
         fill: '#f5e6c4',
         align: 'center',
@@ -111,7 +111,7 @@ export class BattleLogPanel {
     const headerTitle = new Text({
       text: 'Battle Report',
       style: {
-        fontFamily: 'GustysSerpents, Georgia, serif',
+        fontFamily: 'Modern Antiqua, Georgia, serif',
         fontSize: 17,
         fontWeight: 'bold',
         fill: '#ffe285',
@@ -124,7 +124,7 @@ export class BattleLogPanel {
     this.statusText = new Text({
       text: 'No battle events yet.',
       style: {
-        fontFamily: 'sans-serif',
+        fontFamily: 'Modern Antiqua, Georgia, serif',
         fontSize: 13,
         fill: '#a69a82',
       },
@@ -141,7 +141,7 @@ export class BattleLogPanel {
     this.saveButton.text = new Text({
       text: 'Save JSON',
       style: {
-        fontFamily: 'GustysSerpents, sans-serif',
+        fontFamily: 'Modern Antiqua, Georgia, serif',
         fontSize: 13,
         fontWeight: 'bold',
         fill: '#ffe885',
@@ -162,7 +162,7 @@ export class BattleLogPanel {
     this.scrollUpButton.height = 28;
     this.scrollUpButton.text = new Text({
       text: '▲',
-      style: { fontFamily: 'sans-serif', fontSize: 13, fill: '#f5e6c4', align: 'center' },
+      style: { fontFamily: 'Modern Antiqua, Georgia, serif', fontSize: 13, fill: '#f5e6c4', align: 'center' },
     });
     this.scrollUpButton.onPress.connect(() => this.scrollUp(2));
     bindButtonUISound(this.scrollUpButton);
@@ -174,7 +174,7 @@ export class BattleLogPanel {
     this.scrollDownButton.height = 28;
     this.scrollDownButton.text = new Text({
       text: '▼',
-      style: { fontFamily: 'sans-serif', fontSize: 13, fill: '#f5e6c4', align: 'center' },
+      style: { fontFamily: 'Modern Antiqua, Georgia, serif', fontSize: 13, fill: '#f5e6c4', align: 'center' },
     });
     this.scrollDownButton.onPress.connect(() => this.scrollDown(2));
     bindButtonUISound(this.scrollDownButton);
@@ -189,7 +189,7 @@ export class BattleLogPanel {
       const lineText = new Text({
         text: '',
         style: {
-          fontFamily: 'sans-serif',
+          fontFamily: 'Modern Antiqua, Georgia, serif',
           fontSize: 14,
           fill: '#f0e6d2',
           align: 'left',

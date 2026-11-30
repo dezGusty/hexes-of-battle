@@ -2219,7 +2219,7 @@ export class OverviewBoard3D {
         const ctx = canvas.getContext?.('2d');
         if (!ctx) continue;
 
-        ctx.font = 'bold 20px sans-serif';
+        ctx.font = 'bold 20px "Modern Antiqua", Georgia, serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.strokeStyle = '#000000';
@@ -2635,7 +2635,7 @@ export class OverviewBoard3D {
 
     // Region name
     ctx.fillStyle = '#f8f2e2';
-    ctx.font = 'bold 28px Georgia, serif';
+    ctx.font = 'bold 28px "Modern Antiqua", Georgia, serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
@@ -2644,7 +2644,7 @@ export class OverviewBoard3D {
 
     // Settlement tier subtitle
     ctx.fillStyle = '#d9c598';
-    ctx.font = 'bold 16px Georgia, serif';
+    ctx.font = 'bold 16px "Modern Antiqua", Georgia, serif';
     ctx.shadowBlur = 2;
     ctx.fillText(tierLabel, w * 0.5 + 6, 56, w - 40);
 

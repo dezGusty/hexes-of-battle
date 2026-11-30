@@ -198,7 +198,7 @@ export class TopSidePanel {
       text: 'Turn 1',
       style: {
         fill: '#f4d37a',
-        fontFamily: 'Georgia, serif',
+        fontFamily: 'Modern Antiqua, Georgia, serif',
         fontSize: 22,
         fontWeight: 'bold',
         align: 'center',

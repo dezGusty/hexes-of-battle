@@ -49,7 +49,7 @@ export class CPUPersonalityDropdown extends Container {
     this.headerButton.height = height;
     this.headerButton.text = new Text({
       style: {
-        fontFamily: "GustysSerpents",
+        fontFamily: "Modern Antiqua",
         fontSize: 13,
         fill: "#f5e6c4",
         align: "center",
@@ -81,7 +81,7 @@ export class CPUPersonalityDropdown extends Container {
       itemBtn.height = this.itemHeight;
       itemBtn.text = new Text({
         style: {
-          fontFamily: "GustysSerpents",
+          fontFamily: "Modern Antiqua",
           fontSize: 13,
           fill: opt.value === this._selectedPersonality ? "#ffe885" : "#f5e6c4",
           align: "center",
@@ -281,15 +281,17 @@ export class CommonControls {
   public isRestEnabled: boolean = true;
   public isUnitRetreatEnabled: boolean = true;
 
+  public static readonly ZOOM_BUTTON_STEP = 25;
+
   static DEFAULT_FONT_STYLE: TextStyle | TextStyleOptions = {
-    fontFamily: "GustysSerpents",
+    fontFamily: "Modern Antiqua",
     fontSize: 14,
     fill: "#f5e6c4",
     align: "center",
   };
 
   static END_TURN_FONT_STYLE: TextStyle | TextStyleOptions = {
-    fontFamily: "GustysSerpents",
+    fontFamily: "Modern Antiqua",
     fontSize: 18,
     fontWeight: "bold",
     fill: "#ffe885",
@@ -327,6 +329,23 @@ export class CommonControls {
       zoomValue?: number;
     } = { zoomMin: 0, zoomMax: 100, zoomStep: 5 }
   ) {}
+
+  public setZoomValue(value: number): number {
+    const min = this.options.zoomMin;
+    const max = this.options.zoomMax;
+    const step = this.options.zoomStep > 0 ? this.options.zoomStep : 1;
+    const snapped = Math.round(value / step) * step;
+    const clamped = Math.max(min, Math.min(max, snapped));
+    if (this.zoomSlider) {
+      this.zoomSlider.value = clamped;
+    }
+    return clamped;
+  }
+
+  public stepZoom(delta: number): number {
+    const current = this.zoomSlider?.value ?? this.options.zoomValue ?? 100;
+    return this.setZoomValue(current + delta);
+  }
 
   private decorateActionButton(
     btn: FancyButton,
@@ -385,7 +404,7 @@ export class CommonControls {
     this.cameraArrowText = new Text({
       text: "▼",
       style: {
-        fontFamily: "sans-serif",
+        fontFamily: "Modern Antiqua, Georgia, serif",
         fontSize: 13,
         fill: "#f5e6c4",
         align: "center",
@@ -507,7 +526,7 @@ export class CommonControls {
     this.cameraTooltipText = new Text({
       text: "",
       style: {
-        fontFamily: "GustysSerpents",
+        fontFamily: "Modern Antiqua",
         fontSize: 15,
         fill: "#f5e6c4",
         align: "center",
@@ -622,7 +641,7 @@ export class CommonControls {
     this.autoBattleButton.height = autoBounds.height;
     this.autoBattleButton.text = new Text({
       style: {
-        fontFamily: "GustysSerpents",
+        fontFamily: "Modern Antiqua",
         fontSize: 14,
         fill: "#f5e6c4",
         align: "center",
@@ -649,7 +668,7 @@ export class CommonControls {
     this.retreatButton.height = retreatBounds.height;
     this.retreatButton.text = new Text({
       style: {
-        fontFamily: "GustysSerpents",
+        fontFamily: "Modern Antiqua",
         fontSize: 14,
         fill: "#f5e6c4",
         align: "center",
@@ -665,7 +684,7 @@ export class CommonControls {
     this.surrenderButton.height = surrenderBounds.height;
     this.surrenderButton.text = new Text({
       style: {
-        fontFamily: "GustysSerpents",
+        fontFamily: "Modern Antiqua",
         fontSize: 14,
         fill: "#ff9b85",
         align: "center",
@@ -686,7 +705,7 @@ export class CommonControls {
     this.exitReplayButton.height = exitReplayBounds.height;
     this.exitReplayButton.text = new Text({
       style: {
-        fontFamily: "GustysSerpents",
+        fontFamily: "Modern Antiqua",
         fontSize: 15,
         fill: "#f5e6c4",
         align: "center",
@@ -757,7 +776,7 @@ export class CommonControls {
     } else {
       this.autoBattleButton.text = new Text({
         style: {
-          fontFamily: "GustysSerpents",
+          fontFamily: "Modern Antiqua",
           fontSize: 14,
           fill: fillColor,
           align: "center",

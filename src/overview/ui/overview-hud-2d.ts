@@ -247,7 +247,7 @@ export class OverviewHud2D {
       text: 'Move Army: Left-click on a highlighted hex to move, Right-click or Esc to cancel',
       style: {
         fill: '#ffea75',
-        fontFamily: 'Georgia, serif',
+        fontFamily: 'Modern Antiqua, Georgia, serif',
         fontSize: 16,
         fontWeight: 'bold',
         align: 'center',
@@ -291,7 +291,7 @@ export class OverviewHud2D {
       this.fpsText = new BitmapText({
         text: 'FPS: --',
         style: {
-          fontFamily: this.settings.debug.fpsFontFamily || 'GustysSerpents',
+          fontFamily: this.settings.debug.fpsFontFamily || 'Modern Antiqua',
           fontSize: this.settings.debug.fpsFontSize || 14,
           fill: this.settings.debug.fpsColor || '#ffffff',
         },
@@ -590,6 +590,7 @@ export class OverviewHud2D {
 
     this.victoryBanner.position.set((w - 620) / 2, (h - 160) / 2);
     this.moveHintBanner.position.set(w / 2 - 225, 118);
+    this.battlePromptPanel.resize(w, h);
   }
 
   public refresh(): void {

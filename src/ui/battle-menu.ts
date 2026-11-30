@@ -11,6 +11,7 @@ import {
     DEFAULT_ANIMATION_SPEED,
     DEFAULT_CORPSE_DURATION_SEC,
     DEFAULT_INTERNAL_RESOLUTION_SCALING,
+    DEFAULT_UNIT_ROSTER_MODE,
     INTERNAL_RESOLUTION_SCALING_STEP,
     MAX_ANIMATION_SPEED,
     MAX_CORPSE_DURATION_SEC,
@@ -18,6 +19,8 @@ import {
     MIN_ANIMATION_SPEED,
     MIN_CORPSE_DURATION_SEC,
     MIN_INTERNAL_RESOLUTION_SCALING,
+    normalizeUnitRosterMode,
+    UnitRosterMode,
 } from "../battle/settings";
 import { bindButtonUISound, bindSliderUISound } from "../battle/ui-sounds";
 import { WeatherDropdown, WeatherType } from "./weather-dropdown";
@@ -79,6 +82,7 @@ export class BattleMenuPanel {
     public ambientVolumeValueText?: Text;
     public toggleSceneInspectorButton?: FancyButton;
     public toggleStatsButton?: FancyButton;
+    public unitRosterModeButton?: FancyButton;
     public saveButton?: FancyButton;
     public loadButton?: FancyButton;
     public toggleHardwareCursorButton?: FancyButton;
@@ -106,6 +110,8 @@ export class BattleMenuPanel {
     private tiltShiftText?: Text;
     private simpleTreesText?: Text;
     private showDeadUnitsText?: Text;
+    private unitRosterModeText?: Text;
+    private unitRosterMode: UnitRosterMode = DEFAULT_UNIT_ROSTER_MODE;
     private isRimLightingEnabled: boolean = true;
     private isTiltShiftEnabled: boolean = true;
     private isSimpleTreesEnabled: boolean = false;
@@ -153,6 +159,7 @@ export class BattleMenuPanel {
     public onToggleSimpleTrees?: (enabled: boolean) => void;
     public onToggleShowDeadUnits?: (enabled: boolean) => void;
     public onCorpseDurationChange?: (sec: number) => void;
+    public onUnitRosterModeChange?: (mode: UnitRosterMode) => void;
     public onInternalResolutionScalingChange?: (scaling: number) => void;
     public onOpenModelExplorer?: () => void;
 
@@ -250,6 +257,27 @@ export class BattleMenuPanel {
         if (this.showDeadUnitsText) {
             this.showDeadUnitsText.text = this.getShowDeadUnitsLabel();
         }
+    }
+
+    public setUnitRosterMode(mode: UnitRosterMode): void {
+        this.unitRosterMode = normalizeUnitRosterMode(mode);
+        if (this.unitRosterModeText) {
+            this.unitRosterModeText.text = this.getUnitRosterModeLabel();
+        }
+    }
+
+    public getUnitRosterMode(): UnitRosterMode {
+        return this.unitRosterMode;
+    }
+
+    private getUnitRosterModeLabel(): string {
+        const display =
+            this.unitRosterMode === 'auto'
+                ? 'Auto'
+                : this.unitRosterMode === 'show'
+                  ? 'Show'
+                  : 'Hide';
+        return `Unit Roster: ${display}`;
     }
 
     public setCorpseDurationSec(sec: number): void {
@@ -536,6 +564,31 @@ export class BattleMenuPanel {
             this.toggleStatsButton = createIconButton('glyph_toggle_stats.png', contentBtnX, startY + 3 * rowStep);
             addOptionLabel(generalTab, contentTextX, startY + 3 * rowStep, 'Toggle Unit Stats (F4)', 'Show or hide unit statistics panels.');
             generalTab.addChild(this.toggleStatsButton);
+
+            this.unitRosterModeText = new Text({
+                ...BattleMenuPanel.DEFAULT_FONT_STYLE,
+                text: this.getUnitRosterModeLabel(),
+                style: { fontSize: 19, fill: '#E0F0FF', align: 'center' },
+            });
+            this.unitRosterModeButton = new FancyButton({
+                ...this.THIN_BUTTON_STYLE,
+                text: this.unitRosterModeText,
+            });
+            this.unitRosterModeButton.position.set(contentBtnX + 460, startY + 3 * rowStep + 2);
+            this.unitRosterModeButton.width = 260;
+            this.unitRosterModeButton.height = 68;
+            this.unitRosterModeButton.onPress.connect(() => {
+                const next: UnitRosterMode =
+                    this.unitRosterMode === 'auto'
+                        ? 'show'
+                        : this.unitRosterMode === 'show'
+                          ? 'hide'
+                          : 'auto';
+                this.setUnitRosterMode(next);
+                this.onUnitRosterModeChange?.(this.unitRosterMode);
+            });
+            bindButtonUISound(this.unitRosterModeButton);
+            generalTab.addChild(this.unitRosterModeButton);
         }
 
         const animRow = this.mode === 'overview' ? 1 : 4;

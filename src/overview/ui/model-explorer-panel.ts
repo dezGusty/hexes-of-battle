@@ -920,7 +920,7 @@ export class ModelExplorerPanel {
     root.style.borderRadius = '8px';
     root.style.boxShadow = '0 18px 48px rgba(0,0,0,0.75)';
     root.style.color = '#e8eef5';
-    root.style.fontFamily = 'sans-serif';
+    root.style.fontFamily = 'Modern Antiqua, Georgia, serif';
     root.style.overflow = 'hidden';
 
     // Stop clicks/wheel from reaching the map canvas below

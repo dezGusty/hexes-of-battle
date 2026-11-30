@@ -819,7 +819,7 @@ export class BattleView {
 
         const coordsText = new BitmapText({
           text: `${i},${j}`,
-          style: { fontFamily: 'GustysSerpents', fontSize: 18, align: 'left' },
+          style: { fontFamily: 'Modern Antiqua', fontSize: 18, align: 'left' },
         });
         coordsText.position.copyFrom(hexCoord);
         coordsText.visible = this.settings.debug.showCoords;
@@ -834,7 +834,7 @@ export class BattleView {
     this.fpsText = new BitmapText({
       text: 'FPS: 0',
       style: {
-        fontFamily: this.settings.debug.fpsFontFamily || 'GustysSerpents',
+        fontFamily: this.settings.debug.fpsFontFamily || 'Modern Antiqua',
         fontSize: this.settings.debug.fpsFontSize || 14,
         align: 'left',
       },
@@ -848,7 +848,7 @@ export class BattleView {
     this.versionText = new BitmapText({
       text: `Hexes Of Battle v.${this.gameVersion}`,
       style: {
-        fontFamily: this.settings.debug.fpsFontFamily || 'GustysSerpents',
+        fontFamily: this.settings.debug.fpsFontFamily || 'Modern Antiqua',
         fontSize: this.settings.debug.fpsFontSize || 14,
         align: 'right',
       },
@@ -868,7 +868,7 @@ export class BattleView {
     this.versionText.eventMode = 'none';
     this.uiRenderGroup.addChild(this.versionText);
 
-    const style = new TextStyle({ fontFamily: 'Arial', fontSize: 18, fill: { color: '#ffffff', alpha: 1 } });
+    const style = new TextStyle({ fontFamily: 'Modern Antiqua, Georgia, serif', fontSize: 18, fill: { color: '#ffffff', alpha: 1 } });
     this.instructionsText = new Text({ text: '', style });
     this.instructionsText.position = { x: 1480, y: 5 };
     this.uiRenderGroup.addChild(this.instructionsText);
@@ -913,7 +913,7 @@ export class BattleView {
     this.targetAcquirementText = new Text({
       text: '',
       style: {
-        fontFamily: 'GustysSerpents',
+        fontFamily: 'Modern Antiqua',
         fill: { color: '#ffea75', alpha: 1 },
         fontSize: 16,
         fontWeight: 'bold',
@@ -1146,7 +1146,7 @@ export class BattleView {
         const countText = new Text({
           text: `${aliveModels}/${totalModels}`,
           style: {
-            fontFamily: 'sans-serif',
+            fontFamily: 'Modern Antiqua, Georgia, serif',
             fontSize: 10,
             fontWeight: 'bold',
             fill: { color: '#ffffff', alpha: 1 },

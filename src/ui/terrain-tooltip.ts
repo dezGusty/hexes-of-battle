@@ -79,7 +79,7 @@ export function buildTerrainTooltipInfo(
 export class TerrainTooltip {
   static TITLE_FONT_STYLE: TextOptions = {
     style: {
-      fontFamily: "GustysSerpents, Georgia, serif",
+      fontFamily: "Modern Antiqua, Georgia, serif",
       fontSize: 13,
       fontWeight: "bold",
       fill: { color: "#ffe285", alpha: 1 },

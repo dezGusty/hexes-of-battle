@@ -75,7 +75,7 @@ export class SceneManager {
     const text = new Text({
       text: label,
       style: {
-        fontFamily: 'GustysSerpents, sans-serif',
+        fontFamily: 'Modern Antiqua, Georgia, serif',
         fontSize: 36,
         fill: '#f5e6c4',
         align: 'center',

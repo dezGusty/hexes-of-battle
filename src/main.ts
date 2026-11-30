@@ -1,8 +1,11 @@
 import { initWebGLFixes } from "./shared/webgl-fixes";
 initWebGLFixes();
 
-import { Application } from "pixi.js";
+import { Application, TextStyle } from "pixi.js";
+import { GAME_FONT_FAMILY } from "./battle/settings";
 import { HexesApp } from "./app";
+
+TextStyle.defaultTextStyle.fontFamily = GAME_FONT_FAMILY;
 
 export const app = new Application();
 

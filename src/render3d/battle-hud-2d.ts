@@ -2,7 +2,7 @@ import { BitmapText, Container, NineSliceSprite, Sprite, Text, Texture } from "p
 import { sound } from "@pixi/sound";
 import { AdvancedBloomFilter } from "pixi-filters";
 import { GameAssets } from "../core/scene";
-import { BattleSettings } from "../battle/settings";
+import { BattleSettings, UnitRosterMode } from "../battle/settings";
 import { Battle, ArmyControlType, InputState, DamagePreviewResult } from "../battle";
 import pkg from "../../package.json";
 import { CPUPersonalityType, CPUPlayer } from "../battle/cpu-player";
@@ -21,6 +21,7 @@ import { buildTerrainTooltipInfo, TerrainTooltip } from "../ui/terrain-tooltip";
 import { TurnChangeCollection } from "../ui/turn-change-display";
 import { PostBattlePanel } from "../ui/post-battle-panel";
 import { BattleLogPanel } from "../ui/battle-log-panel";
+import { UnitRosterSidebar } from "../ui/unit-roster-sidebar";
 
 import { BattleSaveEntry, SaveManager } from "../battle/save-manager";
 import { setActiveUISoundSystem } from "../battle/ui-sounds";
@@ -86,6 +87,8 @@ export class BattleHud2D {
   public unitStats?: UnitStatsPanel;
   public enemyStats?: EnemyStatsPanel;
   public battleLogPanel?: BattleLogPanel;
+  public unitRosterSidebar?: UnitRosterSidebar;
+  private lastRosterSignature: string = '';
   public damagePreviewTooltip?: DamagePreviewTooltip;
   public terrainTooltip?: TerrainTooltip;
   public onShowEnemyStats?: (creature: Creature) => void;
@@ -185,6 +188,17 @@ export class BattleHud2D {
     this.terrainTooltip.hide();
 
     this.battleLogPanel = new BattleLogPanel(this.uiPlusRenderGroup, this.battle.battleLog);
+    this.unitRosterSidebar = new UnitRosterSidebar(
+      this.uiPlusRenderGroup,
+      this.battle,
+      this.assets.unitsSheet,
+      this.settings.unitRosterMode
+    );
+    this.unitRosterSidebar.onSquadClick = (creature) => {
+      if (creature.isAlive && creature.armyAlignment !== this.battle.currentArmyIndex) {
+        this.showEnemyStats(creature);
+      }
+    };
 
     this.initializeCommonControls(events);
     if (this.unitStats && this.commonControls) {
@@ -249,8 +263,10 @@ export class BattleHud2D {
       this.versionText.y = 69;
     }
 
+    let unitStatsTopY: number | undefined;
     if (this.unitStats) {
       this.unitStats.layoutForScreenSize(this.screenWidth, this.screenHeight);
+      unitStatsTopY = this.unitStats.window.y;
       this.battleLogPanel?.layoutAboveUnitStats(
         this.unitStats.window.x,
         this.unitStats.window.y,
@@ -259,9 +275,50 @@ export class BattleHud2D {
     } else if (this.commonControls && typeof this.commonControls.setPanelOrigin === 'function') {
       const originX = Math.round((stageW - 1840) / 2);
       const originY = Math.round(stageH - 140 - UnitStatsPanel.BOTTOM_MARGIN);
+      unitStatsTopY = originY;
       this.commonControls.setPanelOrigin(originX, originY);
       this.battleLogPanel?.layoutAboveUnitStats(originX, originY, 1840);
     }
+
+    if (this.unitRosterSidebar) {
+      this.unitRosterSidebar.layoutForViewport(
+        this.screenWidth,
+        this.screenHeight,
+        stageW,
+        stageH,
+        unitStatsTopY,
+        false
+      );
+    }
+  }
+
+  public setUnitRosterMode(mode: UnitRosterMode): void {
+    this.settings.setUnitRosterMode(mode);
+    this.settings.save();
+    this.battleMenuPanel?.setUnitRosterMode(this.settings.unitRosterMode);
+    this.unitRosterSidebar?.setMode(this.settings.unitRosterMode);
+  }
+
+  public refreshUnitRoster(): void {
+    if (!this.unitRosterSidebar) return;
+    this.lastRosterSignature = this.computeRosterSignature();
+    this.unitRosterSidebar.refresh();
+  }
+
+  private computeRosterSignature(): string {
+    const active = this.battle.getActiveCreature();
+    const parts: string[] = [active?.GUID?.toString?.() ?? ''];
+    for (let armyIdx = 0; armyIdx < 2; armyIdx++) {
+      const squads = this.battle.getInitialCreatures(armyIdx);
+      for (const s of squads) {
+        parts.push(
+          `${s.aliveModelCount}:${s.isAlive ? 1 : 0}:${(s as any).hasRetreated ? 1 : 0}:${(s as any).isRoutedFromBattle ? 1 : 0}`
+        );
+      }
+    }
+    parts.push(`c:${this.battle.casualties?.length ?? 0}`);
+    parts.push(`r:${this.battle.routedCreatures?.length ?? 0}`);
+    return parts.join('|');
   }
 
   public setCpuPlayer(cpuPlayer: CPUPlayer | undefined): void {
@@ -426,6 +483,10 @@ export class BattleHud2D {
         this.settings.save();
         events.onInternalResolutionScalingChange?.(this.settings.internalResolutionScaling);
       };
+      this.battleMenuPanel.setUnitRosterMode(this.settings.unitRosterMode);
+      this.battleMenuPanel.onUnitRosterModeChange = (mode) => {
+        this.setUnitRosterMode(mode);
+      };
       this.battleMenuPanel.onSaveBattle = (name) => {
         if (events.onSaveBattle) {
           return events.onSaveBattle(name);
@@ -572,9 +633,24 @@ export class BattleHud2D {
     if (events.onRotateRight) {
       this.commonControls.rotateRightButton?.onPress.connect(() => events.onRotateRight!());
     }
-    this.commonControls.zoomInButton?.onPress.connect(() => events.onZoomIn());
-    this.commonControls.zoomOutButton?.onPress.connect(() => events.onZoomOut());
-    this.commonControls.zoomSlider?.onUpdate.connect((val) => events.onZoomSliderUpdate(val));
+    let isSyncingZoomSlider = false;
+    const applyZoomStep = (delta: number) => {
+      isSyncingZoomSlider = true;
+      const nextVal = this.commonControls.stepZoom(delta);
+      isSyncingZoomSlider = false;
+      events.onZoomSliderUpdate(nextVal);
+    };
+    this.commonControls.zoomInButton?.onPress.connect(() =>
+      applyZoomStep(CommonControls.ZOOM_BUTTON_STEP)
+    );
+    this.commonControls.zoomOutButton?.onPress.connect(() =>
+      applyZoomStep(-CommonControls.ZOOM_BUTTON_STEP)
+    );
+    this.commonControls.zoomSlider?.onUpdate.connect((val) => {
+      if (!isSyncingZoomSlider) {
+        events.onZoomSliderUpdate(val);
+      }
+    });
     if (events.onAltitudeUp) {
       this.commonControls.altitudeUpButton?.onPress.connect(() => events.onAltitudeUp!());
     }
@@ -583,9 +659,9 @@ export class BattleHud2D {
     }
     if (events.onResetCamera) {
       this.commonControls.resetCameraButton?.onPress.connect(() => {
-        if (this.commonControls.zoomSlider) {
-          this.commonControls.zoomSlider.value = 100;
-        }
+        isSyncingZoomSlider = true;
+        this.commonControls.setZoomValue(100);
+        isSyncingZoomSlider = false;
         events.onResetCamera!();
       });
     }
@@ -622,7 +698,7 @@ export class BattleHud2D {
     this.fpsText = new BitmapText({
       text: 'FPS\n0\n(0)',
       style: {
-        fontFamily: this.settings.debug.fpsFontFamily || 'GustysSerpents',
+        fontFamily: this.settings.debug.fpsFontFamily || 'Modern Antiqua',
         fontSize: fpsFontSize,
         align: 'center',
       },
@@ -637,7 +713,7 @@ export class BattleHud2D {
     this.versionText = new BitmapText({
       text: `Hexes Of Battle v.${this.gameVersion}`,
       style: {
-        fontFamily: this.settings.debug.fpsFontFamily || 'GustysSerpents',
+        fontFamily: this.settings.debug.fpsFontFamily || 'Modern Antiqua',
         fontSize: this.settings.debug.fpsFontSize || 14,
         align: 'center',
       },
@@ -1046,6 +1122,11 @@ export class BattleHud2D {
       return true;
     }
 
+    // Unit Roster Sidebar (left & right edges)
+    if (this.unitRosterSidebar?.containsPoint(stageX, stageY)) {
+      return true;
+    }
+
     // Unit stats panel (combined with abilities, perks, and common actions)
     if (this.unitStats?.isVisible() && this.unitStats.containsPoint(stageX, stageY)) {
       return true;
@@ -1139,6 +1220,14 @@ export class BattleHud2D {
     const animMultiplier = this.settings.getAnimationSpeedMultiplier();
     this.turnChangeDisplay.update(deltaMS * animMultiplier);
     this.updateTargetAcquirementHint();
+    if (this.unitRosterSidebar) {
+      const sig = this.computeRosterSignature();
+      if (sig !== this.lastRosterSignature) {
+        this.lastRosterSignature = sig;
+        this.unitRosterSidebar.refresh();
+      }
+      this.unitRosterSidebar.update(deltaMS);
+    }
     if (this.fpsText && fps !== undefined) {
       const rec = this.fpsTracker.record(fps, deltaMS);
       this.fpsText.text = `FPS\n${rec.current}\n(${rec.average})`;
@@ -1181,7 +1270,7 @@ export class BattleHud2D {
     this.targetAcquirementText = new Text({
       text: '',
       style: {
-        fontFamily: 'GustysSerpents',
+        fontFamily: 'Modern Antiqua',
         fill: { color: '#ffea75', alpha: 1 },
         fontSize: 16,
         fontWeight: 'bold',
@@ -1256,6 +1345,7 @@ export class BattleHud2D {
     this.postBattlePanel?.destroy();
     this.battleMenuPanel?.destroy();
     this.battleLogPanel?.destroy();
+    this.unitRosterSidebar?.destroy();
     this.targetAcquirementBanner?.destroy({ children: true });
     this.versionText?.destroy();
     this.container.removeChildren();

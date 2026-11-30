@@ -69,7 +69,7 @@ export class WeatherDropdown extends Container {
     this.headerButton.height = height;
     this.headerButton.text = new Text({
       style: {
-        fontFamily: "GustysSerpents",
+        fontFamily: "Modern Antiqua",
         fontSize: 13,
         fill: "#f5e6c4",
         align: "center",
@@ -105,7 +105,7 @@ export class WeatherDropdown extends Container {
       itemBtn.height = this.itemHeight;
       itemBtn.text = new Text({
         style: {
-          fontFamily: "GustysSerpents",
+          fontFamily: "Modern Antiqua",
           fontSize: 13,
           fill: opt.value === this._selectedWeather ? "#ffe885" : "#f5e6c4",
           align: "center",

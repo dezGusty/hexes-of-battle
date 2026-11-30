@@ -23,14 +23,16 @@ export interface BattlePromptCallbacks {
   onRefuseOutcome: () => void;
 }
 
-const PROMPT_W = 620;
-const PROMPT_H = 440;
-const SUMMARY_W = 960;
-const SUMMARY_H = 680;
+const PROMPT_W = 820;
+const PROMPT_H = 580;
+const SUMMARY_W = 1100;
+const SUMMARY_H = 740;
+const BACKDROP_BLEED = 200;
 
 export class OverviewBattlePromptPanel {
   public readonly container = new Container();
-  private readonly backdrop = new Graphics();
+  public readonly backdrop = new Graphics();
+  public readonly dialogGroup = new Container();
   private readonly panelBg = new Graphics();
   private readonly titleText: Text;
   private readonly bodyText: Text;
@@ -42,6 +44,8 @@ export class OverviewBattlePromptPanel {
 
   public currentPanelWidth: number = PROMPT_W;
   public currentPanelHeight: number = PROMPT_H;
+  public viewportWidth: number = 1920;
+  public viewportHeight: number = 1080;
 
   public readonly quickBattleButton: OverviewUiButton;
   public readonly fightOnBattlefieldButton: OverviewUiButton;
@@ -62,16 +66,15 @@ export class OverviewBattlePromptPanel {
     this.container.label = 'OverviewBattlePromptPanel';
     this.container.visible = false;
 
-    this.backdrop
-      .rect(0, 0, 1920, 1080)
-      .fill({ color: 0x05080d, alpha: 0.65 });
+    this.backdrop.label = 'BattlePromptBackdrop';
     this.backdrop.eventMode = 'static';
+    this.dialogGroup.label = 'BattlePromptDialog';
 
     this.titleText = new Text({
       text: 'Battle Engagement',
       style: {
         fill: '#f5d46f',
-        fontSize: 28,
+        fontSize: 36,
         fontWeight: 'bold',
       },
     });
@@ -81,49 +84,48 @@ export class OverviewBattlePromptPanel {
       text: '',
       style: {
         fill: '#e3ebf5',
-        fontSize: 18,
-        lineHeight: 28,
+        fontSize: 24,
+        lineHeight: 38,
         align: 'center',
         wordWrap: true,
-        wordWrapWidth: PROMPT_W - 64,
+        wordWrapWidth: PROMPT_W - 80,
       },
     });
     this.bodyText.anchor.set(0.5, 0);
 
-    const promptX = (1920 - PROMPT_W) / 2;
-    const promptY = (1080 - PROMPT_H) / 2;
-
-    // Prompt mode buttons
-    const btnW = 380;
-    const btnH = 48;
-    const btnX = promptX + (PROMPT_W - btnW) / 2;
+    // Prompt mode buttons (positioned relative to dialogGroup origin 0,0)
+    const btnW = 540;
+    const btnH = 68;
+    const btnX = (PROMPT_W - btnW) / 2;
 
     this.quickBattleButton = createOverviewButton(
       'Quick Battle',
       btnW,
       btnH,
       () => callbacks.onQuickBattle(),
-      { fillColor: 0x2c4b6e, fontSize: 18 }
+      { fillColor: 0x2c4b6e, fontSize: 24 }
     );
-    this.quickBattleButton.container.position.set(btnX, promptY + 210);
+    this.quickBattleButton.container.position.set(btnX, 282);
 
     this.fightOnBattlefieldButton = createOverviewButton(
       'Fight on the Battlefield',
       btnW,
       btnH,
       () => callbacks.onFightOnBattlefield(),
-      { fillColor: 0x6b2c2c, fontSize: 18 }
+      { fillColor: 0x6b2c2c, fontSize: 24 }
     );
-    this.fightOnBattlefieldButton.container.position.set(btnX, promptY + 272);
+    this.fightOnBattlefieldButton.container.position.set(btnX, 368);
 
+    const cancelW = 280;
+    const cancelH = 54;
     this.cancelButton = createOverviewButton(
       'Cancel',
-      200,
-      40,
+      cancelW,
+      cancelH,
       () => callbacks.onCancel(),
-      { fillColor: 0x243040, borderColor: 0x7c8a99, fontSize: 16 }
+      { fillColor: 0x243040, borderColor: 0x7c8a99, fontSize: 21 }
     );
-    this.cancelButton.container.position.set(promptX + (PROMPT_W - 200) / 2, promptY + 344);
+    this.cancelButton.container.position.set((PROMPT_W - cancelW) / 2, 468);
 
     this.promptGroup.addChild(
       this.quickBattleButton.container,
@@ -131,37 +133,36 @@ export class OverviewBattlePromptPanel {
       this.cancelButton.container
     );
 
-    // Quick battle summary mode (2-column post-battle report + bottom buttons)
-    const summaryX = (1920 - SUMMARY_W) / 2;
-    const summaryY = (1080 - SUMMARY_H) / 2;
-    const summaryBtnY = summaryY + SUMMARY_H - 68;
+    // Quick battle summary mode (2-column post-battle report + bottom buttons, relative to dialogGroup origin 0,0)
+    const summaryBtnY = SUMMARY_H - 84;
+    const summaryBtnH = 58;
 
     this.acceptOutcomeButton = createOverviewButton(
       'Accept Outcome',
-      268,
-      44,
+      310,
+      summaryBtnH,
       () => callbacks.onAcceptOutcome(),
-      { fillColor: 0x255c3e, fontSize: 16 }
+      { fillColor: 0x255c3e, fontSize: 19 }
     );
-    this.acceptOutcomeButton.container.position.set(summaryX + 34, summaryBtnY);
+    this.acceptOutcomeButton.container.position.set(36, summaryBtnY);
 
     this.viewBattleButton = createOverviewButton(
       'View Battle (Replay)',
-      268,
-      44,
+      310,
+      summaryBtnH,
       () => callbacks.onViewBattle(),
-      { fillColor: 0x2c4b6e, fontSize: 16 }
+      { fillColor: 0x2c4b6e, fontSize: 19 }
     );
-    this.viewBattleButton.container.position.set(summaryX + 318, summaryBtnY);
+    this.viewBattleButton.container.position.set(364, summaryBtnY);
 
     this.refuseOutcomeButton = createOverviewButton(
       'Refuse Outcome (Fight Manually)',
-      324,
-      44,
+      372,
+      summaryBtnH,
       () => callbacks.onRefuseOutcome(),
-      { fillColor: 0x6b2c2c, borderColor: 0xe67e73, fontSize: 15 }
+      { fillColor: 0x6b2c2c, borderColor: 0xe67e73, fontSize: 18 }
     );
-    this.refuseOutcomeButton.container.position.set(summaryX + 602, summaryBtnY);
+    this.refuseOutcomeButton.container.position.set(692, summaryBtnY);
 
     this.summaryGroup.addChild(
       this.summaryReportGraphics,
@@ -172,8 +173,7 @@ export class OverviewBattlePromptPanel {
     );
     this.summaryGroup.visible = false;
 
-    this.container.addChild(
-      this.backdrop,
+    this.dialogGroup.addChild(
       this.panelBg,
       this.titleText,
       this.bodyText,
@@ -181,6 +181,9 @@ export class OverviewBattlePromptPanel {
       this.summaryGroup
     );
 
+    this.container.addChild(this.backdrop, this.dialogGroup);
+
+    this.redrawBackdrop();
     this.applyPanelDimensions(PROMPT_W, PROMPT_H);
     parent.addChild(this.container);
   }
@@ -189,23 +192,45 @@ export class OverviewBattlePromptPanel {
     this.unitsSheet = unitsSheet;
   }
 
-  private applyPanelDimensions(width: number, height: number): { x: number; y: number } {
+  private redrawBackdrop(): void {
+    this.backdrop
+      .clear()
+      .rect(
+        -BACKDROP_BLEED,
+        -BACKDROP_BLEED,
+        this.viewportWidth + BACKDROP_BLEED * 2,
+        this.viewportHeight + BACKDROP_BLEED * 2
+      )
+      .fill({ color: 0x05080d, alpha: 0.72 });
+  }
+
+  private centerDialog(): void {
+    const x = Math.round((this.viewportWidth - this.currentPanelWidth) / 2);
+    const y = Math.round((this.viewportHeight - this.currentPanelHeight) / 2);
+    this.dialogGroup.position.set(x, y);
+  }
+
+  public resize(viewportWidth: number, viewportHeight: number): void {
+    this.viewportWidth = Math.max(1920, Math.ceil(viewportWidth));
+    this.viewportHeight = Math.max(1080, Math.ceil(viewportHeight));
+    this.redrawBackdrop();
+    this.centerDialog();
+  }
+
+  private applyPanelDimensions(width: number, height: number): void {
     this.currentPanelWidth = width;
     this.currentPanelHeight = height;
-    const x = (1920 - width) / 2;
-    const y = (1080 - height) / 2;
 
     this.panelBg.clear();
     this.panelBg
-      .roundRect(x, y, width, height, 12)
+      .roundRect(0, 0, width, height, 14)
       .fill({ color: 0x111924, alpha: 0.98 })
-      .stroke({ width: 2.5, color: 0xd4af37, alpha: 0.95 });
+      .stroke({ width: 3, color: 0xd4af37, alpha: 0.95 });
 
-    this.titleText.position.set(x + width / 2, y + 22);
-    this.bodyText.style.wordWrapWidth = width - 64;
-    this.bodyText.position.set(x + width / 2, y + 62);
-
-    return { x, y };
+    this.titleText.position.set(width / 2, 30);
+    this.bodyText.style.wordWrapWidth = width - 80;
+    this.bodyText.position.set(width / 2, 86);
+    this.centerDialog();
   }
 
   public showPrompt(info: BattlePromptInfo): void {
@@ -229,7 +254,7 @@ export class OverviewBattlePromptPanel {
     info: BattlePromptInfo,
     result: BattleResult
   ): void {
-    const { x: panelX, y: panelY } = this.applyPanelDimensions(SUMMARY_W, SUMMARY_H);
+    this.applyPanelDimensions(SUMMARY_W, SUMMARY_H);
 
     const victorLabel =
       result.victorArmyIndex === 0
@@ -251,16 +276,16 @@ export class OverviewBattlePromptPanel {
     this.summaryReportGraphics.clear();
     this.summaryReportContainer.removeChildren().forEach((c) => c.destroy({ children: true }));
 
-    // Central Vertical Divider
-    const headerY = panelY + 102;
+    // Central Vertical Divider (local to dialogGroup)
+    const headerY = 132;
     this.summaryReportGraphics
-      .moveTo(panelX + SUMMARY_W * 0.5, headerY)
-      .lineTo(panelX + SUMMARY_W * 0.5, panelY + SUMMARY_H - 86)
+      .moveTo(SUMMARY_W * 0.5, headerY)
+      .lineTo(SUMMARY_W * 0.5, SUMMARY_H - 102)
       .stroke({ width: 2, color: 0x3b424f, alpha: 0.7 });
 
-    const colWidth = 430;
-    const colLeftX = panelX + 30;
-    const colRightX = panelX + SUMMARY_W * 0.5 + 20;
+    const colWidth = 490;
+    const colLeftX = 36;
+    const colRightX = SUMMARY_W * 0.5 + 24;
 
     const p1Summary = computeArmyLossesFromResult(0, result, info.attackerName);
     const p2Summary = computeArmyLossesFromResult(1, result, info.defenderName);

@@ -341,7 +341,7 @@ export class SquadVisual3D {
     const moraleState = this.creature.moraleState;
     const countStr = `${this.aliveCount}/${this.maxCount}`;
 
-    ctx.font = 'bold 24px sans-serif';
+    ctx.font = 'bold 24px "Modern Antiqua", Georgia, serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     const textMetrics = ctx.measureText(countStr);
@@ -622,7 +622,7 @@ export class SquadVisual3D {
     if (!ctx) return;
 
     ctx.fillStyle = colorHex;
-    ctx.font = 'bold 30px sans-serif';
+    ctx.font = 'bold 30px "Modern Antiqua", Georgia, serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.shadowColor = '#000000';

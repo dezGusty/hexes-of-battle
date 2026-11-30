@@ -49,7 +49,7 @@ export class OverviewRegionHoverBanner {
       text: '',
       style: {
         fill: '#2b1b0e',
-        fontFamily: 'Georgia, serif',
+        fontFamily: 'Modern Antiqua, Georgia, serif',
         fontSize: 21,
         fontWeight: 'bold',
       },
@@ -61,7 +61,7 @@ export class OverviewRegionHoverBanner {
       text: '',
       style: {
         fill: '#5c4328',
-        fontFamily: 'Georgia, serif',
+        fontFamily: 'Modern Antiqua, Georgia, serif',
         fontSize: 13,
         fontWeight: 'bold',
       },

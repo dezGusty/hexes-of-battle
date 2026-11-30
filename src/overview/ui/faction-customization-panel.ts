@@ -91,7 +91,7 @@ export class FactionCustomizationPanel {
 
     this.titleText = new Text({
       text: 'CUSTOMIZE FACTION',
-      style: { fill: '#f4d37a', fontFamily: 'Georgia, serif', fontSize: 26, fontWeight: 'bold' },
+      style: { fill: '#f4d37a', fontFamily: 'Modern Antiqua, Georgia, serif', fontSize: 26, fontWeight: 'bold' },
     });
     this.titleText.anchor.set(0.5, 0);
     this.titleText.position.set(px + pw * 0.5, py + 22);
@@ -117,7 +117,7 @@ export class FactionCustomizationPanel {
 
     this.placeholderText = new Text({
       text: 'Type faction name...',
-      style: { fill: '#5f738a', fontFamily: 'Georgia, serif', fontSize: 19, fontStyle: 'italic' },
+      style: { fill: '#5f738a', fontFamily: 'Modern Antiqua, Georgia, serif', fontSize: 19, fontStyle: 'italic' },
     });
     this.placeholderText.position.set(px + 48, py + 108);
     this.placeholderText.eventMode = 'none';
@@ -125,7 +125,7 @@ export class FactionCustomizationPanel {
 
     this.nameValueText = new Text({
       text: this.draftName,
-      style: { fill: '#f8f2e2', fontFamily: 'Georgia, serif', fontSize: 19, fontWeight: 'bold' },
+      style: { fill: '#f8f2e2', fontFamily: 'Modern Antiqua, Georgia, serif', fontSize: 19, fontWeight: 'bold' },
     });
     this.nameValueText.position.set(px + 48, py + 108);
     this.nameValueText.eventMode = 'none';

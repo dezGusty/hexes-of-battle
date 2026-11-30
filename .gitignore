@@ -141,3 +141,6 @@ skills-lock.json
 # Python
 __pycache__/
 *.pyc
+
+style_input/*
+

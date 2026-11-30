@@ -8,7 +8,7 @@
   "coordinates": {
     "showCoords": true,
     "fontSize": 14,
-    "fontFamily": "GustysSerpents, sans-serif",
+    "fontFamily": "Modern Antiqua, Georgia, serif",
     "color": "#ffffff",
     "strokeColor": "#000000",
     "strokeWidth": 3
@@ -16,7 +16,7 @@
   "fps": {
     "showFps": true,
     "fontSize": 14,
-    "fontFamily": "GustysSerpents",
+    "fontFamily": "Modern Antiqua",
     "color": "#ffffff",
     "alpha": 0.7,
     "x": 136,

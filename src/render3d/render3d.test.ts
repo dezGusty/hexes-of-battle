@@ -5833,6 +5833,39 @@ describe('3D Graphics Engine & Rendering Systems', () => {
       expect((hud.fpsText!.style as any).fontSize).toBe(baseFpsFontSize * 2);
       hud.update(16, 59);
       expect(hud.fpsText!.text).toBe('FPS\n59\n(59)');
+
+      // Zoom in / zoom out buttons on initialized BattleHud2D update the slider and respect its [75, 400] limits
+      const sliderUpdates: number[] = [];
+      const hudWithEvents = new BattleHud2D({ softCursorTextures: {} } as any, settings, battle);
+      hudWithEvents.initialize({
+        onZoomIn: () => {},
+        onZoomOut: () => {},
+        onZoomSliderUpdate: (val) => sliderUpdates.push(val),
+        onNextTurn: () => {},
+        onNextUnit: () => {},
+        onReset: () => {},
+        onRest: () => {},
+      });
+      const hudControls = hudWithEvents.commonControls;
+      expect(hudControls.zoomSlider!.value).toBe(100);
+      hudControls.zoomInButton!.onPress.emit();
+      expect(hudControls.zoomSlider!.value).toBe(125);
+      expect(sliderUpdates[sliderUpdates.length - 1]).toBe(125);
+      hudControls.zoomOutButton!.onPress.emit();
+      expect(hudControls.zoomSlider!.value).toBe(100);
+      hudControls.zoomOutButton!.onPress.emit();
+      expect(hudControls.zoomSlider!.value).toBe(75);
+      // Clamped at min (75)
+      hudControls.zoomOutButton!.onPress.emit();
+      expect(hudControls.zoomSlider!.value).toBe(75);
+      // Clamped at max (400)
+      hudControls.setZoomValue(390);
+      hudControls.zoomInButton!.onPress.emit();
+      expect(hudControls.zoomSlider!.value).toBe(400);
+      expect(sliderUpdates[sliderUpdates.length - 1]).toBe(400);
+      hudControls.zoomInButton!.onPress.emit();
+      expect(hudControls.zoomSlider!.value).toBe(400);
+      hudWithEvents.destroy();
     });
 
     it('should build a simple rounded haystack with desaturated straw diffuse texture and bump map', async () => {

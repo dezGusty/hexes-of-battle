@@ -424,7 +424,7 @@ export class UnitVisualFactory {
         fctx.fill();
         fctx.fillRect(28, 55, 24, 65);
         fctx.fillStyle = '#111111';
-        fctx.font = 'bold 11px sans-serif';
+        fctx.font = 'bold 11px "Modern Antiqua", Georgia, serif';
         fctx.textAlign = 'center';
         fctx.fillText(String(creatureType).substring(0, 5), 40, 85);
 

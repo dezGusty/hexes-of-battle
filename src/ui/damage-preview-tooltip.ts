@@ -4,7 +4,7 @@ import { DamagePreviewResult } from "../battle";
 export class DamagePreviewTooltip {
   static TITLE_FONT_STYLE: TextOptions = {
     style: {
-      fontFamily: "GustysSerpents, Georgia, serif",
+      fontFamily: "Modern Antiqua, Georgia, serif",
       fontSize: 13,
       fontWeight: "bold",
       fill: { color: "#ffe285", alpha: 1 },
@@ -14,7 +14,7 @@ export class DamagePreviewTooltip {
 
   static DAMAGE_FONT_STYLE: TextOptions = {
     style: {
-      fontFamily: "GustysSerpents, Georgia, serif",
+      fontFamily: "Modern Antiqua, Georgia, serif",
       fontSize: 19,
       fontWeight: "bold",
       fill: { color: "#ffffff", alpha: 1 },

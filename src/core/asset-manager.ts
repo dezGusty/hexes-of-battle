@@ -1,5 +1,6 @@
-import { Assets } from 'pixi.js';
+import { Assets, TextStyle } from 'pixi.js';
 import { sound } from '@pixi/sound';
+import { GAME_FONT_FAMILY, GAME_FONT_NAME } from '../battle/settings';
 import { GameAssets } from './scene';
 import { PixiSoundSystem } from './sound-system';
 
@@ -65,8 +66,16 @@ export class AssetBundleManager {
       assets.softCursorTextures['attack_ranged'] = assets.uiSheet.textures['cursor_arrow.png'];
     }
 
+    TextStyle.defaultTextStyle.fontFamily = GAME_FONT_FAMILY;
+
     try {
-      await Assets.load('./GustysSerpentsFontL.xml');
+      await Assets.load({
+        src: 'ui/ModernAntiqua-Regular.ttf',
+        data: { family: GAME_FONT_NAME },
+      });
+      if (typeof document !== 'undefined' && document.fonts?.load) {
+        await document.fonts.load(`16px "${GAME_FONT_NAME}"`);
+      }
     } catch {
       // Ignore if offline/headless
     }
